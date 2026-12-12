@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { FilterState } from '../types/schedule';
+import { DateColumnInfo, FilterState, ScheduleLine } from '../types/schedule';
 
 export const DEFAULT_RATES = {
   associateRate: 20,
@@ -22,6 +22,7 @@ export function defaultFilters(maxMID: number): FilterState {
     weekendShiftFilter: 'ALL',
     weekendsOnly: false,
     minFullWeekendsOff: 0,
+    weekendEveryMonth: false,
     minTotalDaysOff: 0,
     minTotalHoursWorked: 0,
     maxMIDShifts: maxMID,
@@ -91,6 +92,13 @@ export function getActiveFilterChips(f: FilterState, maxMID: number): ActiveFilt
       clear: (s) => ({ ...s, minFullWeekendsOff: 0 })
     });
   }
+  if (f.weekendEveryMonth) {
+    chips.push({
+      key: 'wkm',
+      label: 'Weekend off every month',
+      clear: (s) => ({ ...s, weekendEveryMonth: false })
+    });
+  }
   if (f.minTotalDaysOff > 0) {
     chips.push({
       key: 'do',
@@ -117,56 +125,95 @@ export function getActiveFilterChips(f: FilterState, maxMID: number): ActiveFilt
   return chips;
 }
 
+/** Year-month ("2027-01") of a date column, or null when the header isn't a real date. */
+function monthOf(col: DateColumnInfo): string | null {
+  const m = /^(\d{4})-(\d{2})-\d{2}/.exec(col.dateKey);
+  if (m) return `${m[1]}-${m[2]}`;
+  const d = new Date(col.dateKey);
+  if (isNaN(d.getTime())) return null;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Every Sat + Sun pair in the bid, grouped by the month its Saturday falls in.
+ * Months with fewer than 2 full weekends inside the bid (a partial first or last
+ * month) are left out, so a bid that starts on the last weekend of a month
+ * doesn't force that one weekend to be off.
+ */
+export function weekendsByMonth(dateColumns: DateColumnInfo[]): Map<string, [string, string][]> {
+  const byMonth = new Map<string, [string, string][]>();
+  dateColumns.forEach((col, i) => {
+    const next = dateColumns[i + 1];
+    if (!col.isSaturday || !next?.isSunday) return;
+    const month = monthOf(col);
+    if (!month) return;
+    if (!byMonth.has(month)) byMonth.set(month, []);
+    byMonth.get(month)!.push([col.dateKey, next.dateKey]);
+  });
+  for (const [month, pairs] of byMonth) {
+    if (pairs.length < 2) byMonth.delete(month);
+  }
+  return byMonth;
+}
+
+/** True when the line has at least one full Sat + Sun off in each month of the bid. */
+export function hasWeekendOffEveryMonth(
+  line: ScheduleLine,
+  byMonth: Map<string, [string, string][]>
+): boolean {
+  if (byMonth.size === 0) return line.fullWeekendsOff > 0;
+  const off = (key: string) => (line.shiftsByDate[key]?.type ?? 'OFF') === 'OFF';
+  for (const pairs of byMonth.values()) {
+    if (!pairs.some(([sat, sun]) => off(sat) && off(sun))) return false;
+  }
+  return true;
+}
+
 export interface QuickPick {
   id: string;
   label: string;
   hint: string;
+  /** Spans both columns of the picks grid. */
+  wide?: boolean;
   apply: (f: FilterState) => FilterState;
+  clear: (f: FilterState) => FilterState;
   isActive: (f: FilterState) => boolean;
 }
 
-/** One-tap presets for the most common bidding goals. */
+const sortPick = (
+  id: string,
+  label: string,
+  hint: string,
+  sortBy: FilterState['sortBy']
+): QuickPick => ({
+  id,
+  label,
+  hint,
+  apply: (f) => ({ ...f, sortBy }),
+  clear: (f) => ({ ...f, sortBy: 'lineAsc' }),
+  isActive: (f) => f.sortBy === sortBy
+});
+
+/**
+ * One-tap presets for the most common bidding goals.
+ * Lines rotate (6 on, 3 off, AM/PM/MID mixes), so these rank lines rather than
+ * demanding pure-AM lines or weekends that are never worked, which almost no
+ * rotating line has.
+ */
 export const QUICK_PICKS: QuickPick[] = [
   {
-    id: 'weekends',
-    label: 'Most weekends off',
-    hint: 'Sort by full Sat + Sun off',
-    apply: (f) => ({ ...f, sortBy: 'fullWeekendsDesc' }),
-    isActive: (f) => f.sortBy === 'fullWeekendsDesc'
+    id: 'wkndmonth',
+    label: 'Weekend off every month',
+    hint: 'Only lines with a full Sat + Sun off in each month of the bid',
+    wide: true,
+    apply: (f) => ({ ...f, weekendEveryMonth: true }),
+    clear: (f) => ({ ...f, weekendEveryMonth: false }),
+    isActive: (f) => f.weekendEveryMonth
   },
-  {
-    id: 'nonights',
-    label: 'No nights',
-    hint: 'Hide lines with MID shifts',
-    apply: (f) => ({ ...f, shiftTypeFilter: 'NO_MID' }),
-    isActive: (f) => f.shiftTypeFilter === 'NO_MID'
-  },
-  {
-    id: 'pay',
-    label: 'Best night pay',
-    hint: 'Sort by MID differential',
-    apply: (f) => ({ ...f, sortBy: 'diffDesc' }),
-    isActive: (f) => f.sortBy === 'diffDesc'
-  },
-  {
-    id: 'daysoff',
-    label: 'Most days off',
-    hint: 'Sort by total days off',
-    apply: (f) => ({ ...f, sortBy: 'totalOffDesc' }),
-    isActive: (f) => f.sortBy === 'totalOffDesc'
-  },
-  {
-    id: 'mornings',
-    label: 'Mornings only',
-    hint: 'Pure AM lines',
-    apply: (f) => ({ ...f, shiftTypeFilter: 'AM_ONLY' }),
-    isActive: (f) => f.shiftTypeFilter === 'AM_ONLY'
-  },
-  {
-    id: 'wkndfree',
-    label: 'Never work weekends',
-    hint: 'Sat & Sun always off',
-    apply: (f) => ({ ...f, weekendShiftFilter: 'OFF_WEEKENDS' }),
-    isActive: (f) => f.weekendShiftFilter === 'OFF_WEEKENDS'
-  }
+  sortPick('mostam', 'Most AMs', 'Lines with the most morning shifts first', 'amDesc'),
+  sortPick('mostpm', 'Most PMs', 'Lines with the most afternoon shifts first', 'pmDesc'),
+  sortPick('mostmid', 'Most MIDs', 'Lines with the most overnight shifts (and night pay) first', 'midDesc'),
+  sortPick('fewmid', 'Fewest MIDs', 'Lines with the fewest overnight shifts first', 'midAsc'),
+  sortPick('weekends', 'Most weekends', 'Lines with the most full Sat + Sun off first', 'fullWeekendsDesc'),
+  sortPick('daysoff', 'Most days off', 'Lines with the most total days off first', 'totalOffDesc')
 ];

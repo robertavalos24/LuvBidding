@@ -107,21 +107,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             return (
               <button
                 key={p.id}
-                onClick={() =>
-                  active
-                    ? onFiltersChange(
-                        // Toggle off: undo just the part of the filter this pick set
-                        p.id === 'nonights' || p.id === 'mornings'
-                          ? { ...filters, shiftTypeFilter: 'ALL' }
-                          : p.id === 'wkndfree'
-                          ? { ...filters, weekendShiftFilter: 'ALL' }
-                          : { ...filters, sortBy: 'lineAsc' }
-                      )
-                    : onFiltersChange(p.apply(filters))
-                }
+                onClick={() => onFiltersChange(active ? p.clear(filters) : p.apply(filters))}
                 aria-pressed={active}
                 title={p.hint}
-                className={`text-left rounded-xl px-2.5 py-2 text-[12px] font-semibold border transition-all ${
+                className={`${p.wide ? 'col-span-2 ' : ''}text-left rounded-xl px-2.5 py-2 text-[12px] font-semibold border transition-all ${
                   active
                     ? 'bg-swa-blue text-white border-swa-blue shadow-[0_6px_14px_-8px_rgb(48_76_178/0.8)]'
                     : 'bg-white text-slate-700 border-slate-200 hover:border-swa-blue/40 hover:bg-swa-blue-light/60'
@@ -267,6 +256,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <option value="hoursAsc">Fewest hours</option>
           <option value="amDesc">Most AM shifts</option>
           <option value="pmDesc">Most PM shifts</option>
+          <option value="midDesc">Most MID shifts</option>
         </select>
       </Field>
 

@@ -16,7 +16,7 @@ import { DisclaimerModal, hasAcceptedDisclaimer } from './components/DisclaimerM
 import { Footer } from './components/Footer';
 import { BarChart3, PencilLine } from 'lucide-react';
 import { calculateLineMetrics } from './utils/shiftParser';
-import { DEFAULT_RATES, defaultFilters, getActiveFilterChips } from './utils/filters';
+import { DEFAULT_RATES, defaultFilters, getActiveFilterChips, hasWeekendOffEveryMonth, weekendsByMonth } from './utils/filters';
 
 export default function App() {
   const [dataset, setDataset] = useState<ScheduleDataset | null>(null);
@@ -77,6 +77,8 @@ export default function App() {
   }, [dataset, currentLinesWithUpdatedRates]);
 
   // Filter & Sort lines
+  const monthWeekends = useMemo(() => weekendsByMonth(dataset?.dateColumns ?? []), [dataset]);
+
   const filteredLines = useMemo(() => {
     if (!dataset) return [];
 
@@ -163,6 +165,11 @@ export default function App() {
           return false;
         }
 
+        // At least one full weekend off in every month of the bid
+        if (filters.weekendEveryMonth && !hasWeekendOffEveryMonth(line, monthWeekends)) {
+          return false;
+        }
+
         // Min Total Days Off
         if (line.totalDaysOff < filters.minTotalDaysOff) {
           return false;
@@ -204,12 +211,14 @@ export default function App() {
             return b.totalAMShifts - a.totalAMShifts;
           case 'pmDesc':
             return b.totalPMShifts - a.totalPMShifts;
+          case 'midDesc':
+            return b.totalMIDShifts - a.totalMIDShifts;
           case 'lineAsc':
           default:
             return a.lineIndex - b.lineIndex;
         }
       });
-  }, [dataset, currentLinesWithUpdatedRates, filters]);
+  }, [dataset, currentLinesWithUpdatedRates, filters, monthWeekends]);
 
   const handleTogglePin = (lineId: string) => {
     setPinnedLineIds((prev) => {
@@ -246,6 +255,7 @@ export default function App() {
       ...prev,
       workGroupFilter: 'ALL',
       minFullWeekendsOff: 0,
+      weekendEveryMonth: false,
       minTotalDaysOff: 0,
       maxMIDShifts: maxMidInSheet,
       searchQuery: ''

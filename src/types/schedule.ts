@@ -102,12 +102,13 @@ export interface FilterState {
   weekendShiftFilter: WeekendShiftFilter;
   weekendsOnly: boolean; // Toggle to only show weekends (Saturday & Sunday)
   minFullWeekendsOff: number;
+  weekendEveryMonth: boolean; // At least one full Sat + Sun off in every month of the bid
   minTotalDaysOff: number;
   minTotalHoursWorked: number;
   maxMIDShifts: number;
   requireZeroMID: boolean;
   minDifferential: number;
-  sortBy: 'lineAsc' | 'diffDesc' | 'fullWeekendsDesc' | 'totalOffDesc' | 'midAsc' | 'amDesc' | 'pmDesc' | 'hoursDesc' | 'hoursAsc';
+  sortBy: 'lineAsc' | 'diffDesc' | 'fullWeekendsDesc' | 'totalOffDesc' | 'midAsc' | 'amDesc' | 'pmDesc' | 'midDesc' | 'hoursDesc' | 'hoursAsc';
 }
 
 export interface BiddingMilestone {
