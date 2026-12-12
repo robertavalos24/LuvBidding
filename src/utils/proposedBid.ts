@@ -91,37 +91,24 @@ function nthWeekday(y: number, m: number, weekday: number, n: number): number {
   return lastDate - ((lastDay - weekday + 7) % 7);
 }
 
-function easter(y: number): [number, number] {
-  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
-  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
-  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
-  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
-  const month = Math.floor((h + l - 7 * m + 114) / 31) - 1;
-  const day = ((h + l - 7 * m + 114) % 31) + 1;
-  return [month, day];
-}
-
-/** US holidays and the busy travel days around them, for one year. */
+/**
+ * Holidays recognized by Southwest Airlines and Crew Scheduling each year,
+ * from the Crew Scheduling Handbook (25-02), "Scheduling Holidays".
+ * New Year's Eve was added effective 2026.
+ */
 export function holidaysForYear(y: number): { dateKey: string; name: string }[] {
   const thanksgiving = nthWeekday(y, 10, 4, 4);
-  const [em, ed] = easter(y);
   const list = [
     { dateKey: iso(y, 0, 1), name: "New Year's Day" },
-    { dateKey: iso(y, 0, nthWeekday(y, 0, 1, 3)), name: 'MLK Day' },
-    { dateKey: iso(y, 1, nthWeekday(y, 1, 1, 3)), name: "Presidents' Day" },
-    { dateKey: iso(y, em, ed), name: 'Easter' },
     { dateKey: iso(y, 4, nthWeekday(y, 4, 1, -1)), name: 'Memorial Day' },
-    { dateKey: iso(y, 5, 19), name: 'Juneteenth' },
     { dateKey: iso(y, 6, 4), name: 'Independence Day' },
     { dateKey: iso(y, 8, nthWeekday(y, 8, 1, 1)), name: 'Labor Day' },
-    { dateKey: iso(y, 10, 11), name: "Veterans' Day" },
-    { dateKey: iso(y, 10, thanksgiving - 1), name: 'Day before Thanksgiving' },
-    { dateKey: iso(y, 10, thanksgiving), name: 'Thanksgiving' },
-    { dateKey: iso(y, 10, thanksgiving + 3), name: 'Sunday after Thanksgiving' },
+    { dateKey: iso(y, 10, thanksgiving), name: 'Thanksgiving Day' },
+    { dateKey: iso(y, 10, thanksgiving + 1), name: 'Friday after Thanksgiving' },
     { dateKey: iso(y, 11, 24), name: 'Christmas Eve' },
-    { dateKey: iso(y, 11, 25), name: 'Christmas Day' },
-    { dateKey: iso(y, 11, 31), name: "New Year's Eve" }
+    { dateKey: iso(y, 11, 25), name: 'Christmas Day' }
   ];
+  if (y >= 2026) list.push({ dateKey: iso(y, 11, 31), name: "New Year's Eve" });
   return list;
 }
 
