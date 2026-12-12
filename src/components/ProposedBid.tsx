@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { CalendarPlus, Download, RotateCcw, Minus, Plus, X, Sparkles, Users, PencilLine, Info, Eye, PartyPopper, Trash2, Wand2, ListChecks } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarPlus, Download, RotateCcw, Minus, Plus, X, Sparkles, Users, PencilLine, Info, Eye, PartyPopper, Trash2, Wand2, ListChecks, Undo2 } from 'lucide-react';
 import { DateColumnInfo, DifferentialRates, ScheduleDataset, ShiftType } from '../types/schedule';
 import { getShiftStyles } from '../utils/shiftParser';
 import { exportAnalyzedDataset } from '../utils/exporter';
@@ -23,6 +23,7 @@ import {
   buildProposedLines,
   coverageByDate,
   holidaysInSchedule,
+  keepNonPatternRemoved,
   loadProposal,
   saveProposal,
   surgeTotal
@@ -48,6 +49,10 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
   const [state, setState] = useState<ProposedState>(() => loadProposal(fileName, activeSheetName));
   const [defaults, setDefaults] = useState<Surge>({ AM: 1, PM: 1, MID: 0 });
   const [onlyChanged, setOnlyChanged] = useState(false);
+  // The last line deleted, for the Undo bar
+  const [undo, setUndo] = useState<{ id: string; label: string } | null>(null);
+  const undoTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(undoTimer.current), []);
 
   // Each file + work group has its own sandbox (the parent remounts this per tab)
   useEffect(() => {
@@ -84,6 +89,11 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
     [patternOn, state.pattern, dateColumns, role, dataset.lines, rates, targetHours]
   );
   const baseLines = patternLines ?? dataset.lines;
+  const removedSet = useMemo(() => new Set(state.removed ?? []), [state.removed]);
+  const keptPatternLines = useMemo(
+    () => (patternLines && removedSet.size ? patternLines.filter((l) => !removedSet.has(l.id)) : patternLines),
+    [patternLines, removedSet]
+  );
   const cellFactory =
     patternOn && state.pattern
       ? (t: ShiftType, _role: string, lineId: string) => makePatternShift(t, groupForLine(state.pattern as PatternConfig, lineId))
@@ -96,8 +106,8 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
   );
   const baseCoverage = todayCoverage;
   const patternBaseCoverage = useMemo(
-    () => (patternLines ? coverageByDate(patternLines, dateColumns) : todayCoverage),
-    [patternLines, dateColumns, todayCoverage]
+    () => (keptPatternLines ? coverageByDate(keptPatternLines, dateColumns) : todayCoverage),
+    [keptPatternLines, dateColumns, todayCoverage]
   );
   const newCoverage = useMemo(() => coverageByDate(lines, dateColumns), [lines, dateColumns]);
 
@@ -106,7 +116,17 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
     .sort((a, b) => colByKey[a].dateKey.localeCompare(colByKey[b].dateKey));
   const extraShifts = selectedDays.reduce((acc, d) => acc + surgeTotal(state.surges[d]), 0);
   const newLines = lines.filter((l) => l.proposedKind !== 'existing').length;
-  const editedCells = Object.values(state.edits).reduce((acc, e) => acc + Object.keys(e).length, 0);
+  const editedCells = Object.entries(state.edits).reduce(
+    (acc, [id, e]) => (removedSet.has(id) ? acc : acc + Object.keys(e).length),
+    0
+  );
+  // Only count deletions that still match a line (a surge line can disappear on its own when days change)
+  const deletedCount = useMemo(() => {
+    if (!removedSet.size) return 0;
+    const all = buildProposedLines(baseLines, { ...state, removed: [] }, dateColumns, rates, cellFactory);
+    return all.filter((l) => removedSet.has(l.id)).length;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [removedSet, baseLines, state.surges, state.blankLines, dateColumns]);
 
   /* ---------- actions ---------- */
   const toggleDay = (dateKey: string) =>
@@ -146,6 +166,23 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
       else delete edits[lineId];
       return { ...s, edits };
     });
+
+  const deleteLine = (id: string, label: string) => {
+    setState((s) => ({ ...s, removed: [...(s.removed ?? []).filter((x) => x !== id), id] }));
+    setUndo({ id, label });
+    window.clearTimeout(undoTimer.current);
+    undoTimer.current = window.setTimeout(() => setUndo(null), 8000);
+  };
+
+  const restoreLine = (id: string) => {
+    setState((s) => ({ ...s, removed: (s.removed ?? []).filter((x) => x !== id) }));
+    setUndo(null);
+  };
+
+  const restoreAll = () => {
+    setState((s) => ({ ...s, removed: [] }));
+    setUndo(null);
+  };
 
   const resetAll = () => {
     if (window.confirm('Start over? This clears the days you picked, added lines and every edit for this work group.')) {
@@ -194,7 +231,7 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
   const changePattern = (cfg: PatternConfig) =>
     setState((s) => {
       const edits = Object.fromEntries(Object.entries(s.edits).filter(([id]) => !id.startsWith('pattern-')));
-      return { ...s, pattern: cfg, edits };
+      return { ...s, pattern: cfg, edits, removed: keepNonPatternRemoved(s.removed) };
     });
 
   /* ---------- auto-build ---------- */
@@ -223,7 +260,7 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
     if ('error' in res) return;
     setState((s) => {
       const edits = Object.fromEntries(Object.entries(s.edits).filter(([id]) => !id.startsWith('pattern-')));
-      return { ...s, autoBuild: true, optimizer, usePattern: true, pattern: res.config, edits };
+      return { ...s, autoBuild: true, optimizer, usePattern: true, pattern: res.config, edits, removed: keepNonPatternRemoved(s.removed) };
     });
   };
 
@@ -318,7 +355,7 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
           role={role}
           dateColumns={dateColumns}
           todayLines={dataset.lines}
-          newLines={patternLines}
+          newLines={keptPatternLines ?? patternLines}
           todayCoverage={todayCoverage}
           newCoverage={patternBaseCoverage}
           targetHours={targetHours}
@@ -469,6 +506,16 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
               <Eye className="w-3.5 h-3.5" />
               {onlyChanged ? 'New & changed only' : 'All lines'}
             </button>
+            {deletedCount > 0 && (
+              <button
+                onClick={restoreAll}
+                className="flex items-center gap-1.5 rounded-xl border border-swa-red/30 bg-white px-3 py-1.5 text-[12px] font-semibold text-swa-red hover:bg-swa-red/5"
+                title="Bring back every deleted line"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                Restore {deletedCount} deleted
+              </button>
+            )}
             <button
               onClick={() => setState((s) => ({ ...s, blankLines: s.blankLines + 1 }))}
               className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-700 hover:bg-slate-50"
@@ -480,8 +527,8 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
         </div>
         <div className="px-4 py-2 text-[12px] text-slate-500 flex items-center gap-1.5 border-b border-slate-100 bg-slate-50/60">
           <Info className="w-3.5 h-3.5 text-swa-blue shrink-0" />
-          Tap a shift to cycle OFF → AM → PM → MID. Changed shifts get a yellow dot. The top rows show staff per shift, with
-          the change in green or red.
+          Tap a shift to cycle OFF → AM → PM → MID. Changed shifts get a yellow dot. Tap the trash can to delete a line. The
+          top rows show staff per shift, with the change in green or red.
         </div>
 
         <div className="grid-scroll flex-1 overflow-auto max-h-[70dvh]">
@@ -579,22 +626,14 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
                             <span className="text-slate-400"> · {line.totalHoursWorked}h · {line.totalDaysOff} off · {line.fullWeekendsOff} wknds</span>
                           </div>
                         </div>
-                        {line.proposedKind === 'blank' && (
-                          <button
-                            onClick={() =>
-                              setState((s) => {
-                                const edits = { ...s.edits };
-                                // keep edits aligned: drop the last blank line's edits
-                                delete edits[`proposed-blank-${s.blankLines}`];
-                                return { ...s, edits, blankLines: Math.max(0, s.blankLines - 1) };
-                              })
-                            }
-                            className="p-1 rounded text-slate-400 hover:text-swa-red"
-                            title="Remove the last blank line"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <button
+                          onClick={() => deleteLine(line.id, line.lineNumber)}
+                          className="w-7 h-7 -mr-1.5 shrink-0 rounded-lg flex items-center justify-center text-slate-400 hover:text-swa-red hover:bg-white"
+                          title={`Delete ${line.lineNumber}`}
+                          aria-label={`Delete ${line.lineNumber}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </td>
                     {dateColumns.map((col) => {
@@ -628,6 +667,31 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
           </table>
         </div>
       </div>
+
+      {undo && (
+        <div className="pop-in fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md" role="status">
+          <div className="surface-3d rounded-2xl px-4 py-2.5 flex items-center gap-3">
+            <Trash2 className="w-4 h-4 text-swa-red shrink-0" />
+            <div className="flex-1 min-w-0 text-[13px] text-slate-700 truncate">
+              Deleted <span className="font-bold text-slate-900">{undo.label}</span>
+            </div>
+            <button
+              onClick={() => restoreLine(undo.id)}
+              className="btn-3d flex items-center gap-1.5 rounded-xl bg-swa-blue text-white px-3 py-1.5 text-[12px] font-bold"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              Undo
+            </button>
+            <button
+              onClick={() => setUndo(null)}
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              aria-label="Dismiss"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
