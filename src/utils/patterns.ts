@@ -28,6 +28,50 @@ export interface ShiftDef {
 
 export type Rotation = 'fixed' | 'block' | 'twoBlocks' | 'cycle';
 
+/**
+ * Split AM/PM rotation with a night block, e.g.
+ *   AM×3 PM×3 off×3 · AM×3 PM×3 off×2 · MID×6 off×4 · (repeat)
+ */
+export interface SplitRule {
+  am: number;
+  pm: number;
+  /** Days off after each split stretch… */
+  offAfterSplit: number;
+  /** …except the last one, right before the night block. */
+  offBeforeNights: number;
+  /** Split stretches before each night block. */
+  splitRepeats: number;
+  nights: number;
+  offAfterNights: number;
+}
+
+export const DEFAULT_SPLIT: SplitRule = {
+  am: 3,
+  pm: 3,
+  offAfterSplit: 3,
+  offBeforeNights: 2,
+  splitRepeats: 2,
+  nights: 6,
+  offAfterNights: 4
+};
+
+/** Day-by-day cycle for a split rule. */
+export function splitSequence(r: SplitRule): ShiftType[] {
+  const seq: ShiftType[] = [];
+  const push = (t: ShiftType, n: number) => {
+    for (let i = 0; i < Math.max(0, n); i++) seq.push(t);
+  };
+  const reps = Math.max(1, r.splitRepeats);
+  for (let k = 0; k < reps; k++) {
+    push('AM', r.am);
+    push('PM', r.pm);
+    push('OFF', k < reps - 1 ? r.offAfterSplit : r.offBeforeNights);
+  }
+  push('MID', r.nights);
+  push('OFF', r.offAfterNights);
+  return seq;
+}
+
 export interface PatternGroup {
   id: string; // "A", "B", ...
   shiftHours: number;
@@ -37,6 +81,40 @@ export interface PatternGroup {
   /** Lines per shift type when shift types are fixed. */
   mix: Record<WorkShift, number>;
   lineCount: number;
+  /** When set, the group follows the split AM/PM + night-block rotation instead of blocks. */
+  split?: SplitRule;
+  /**
+   * With a split rule: how many lines rotate (AM → PM → nights) and how many
+   * work the same days on one shift type only.
+   */
+  splitMix?: SplitMix;
+}
+
+export type SplitLineKind = 'ROT' | WorkShift;
+export type SplitMix = Record<SplitLineKind, number>;
+export const SPLIT_KINDS: SplitLineKind[] = ['ROT', 'AM', 'PM', 'MID'];
+
+/** The split mix, defaulting to every line rotating. */
+export const splitMixOf = (g: PatternGroup): SplitMix => {
+  const m = g.splitMix;
+  const total = m ? SPLIT_KINDS.reduce((a, k) => a + (m[k] || 0), 0) : 0;
+  return m && total === g.lineCount ? m : { ROT: g.lineCount, AM: 0, PM: 0, MID: 0 };
+};
+
+/** Resize a split mix to `total` lines, keeping its proportions. */
+export function resizeSplitMix(mix: SplitMix, total: number): SplitMix {
+  const cur = SPLIT_KINDS.reduce((a, k) => a + mix[k], 0);
+  if (!cur) return { ROT: total, AM: 0, PM: 0, MID: 0 };
+  const raw = SPLIT_KINDS.map((k) => (mix[k] / cur) * total);
+  const out = raw.map(Math.floor);
+  let left = total - out.reduce((a, b) => a + b, 0);
+  raw
+    .map((r, i) => [r - out[i], i] as const)
+    .sort((a, b) => b[0] - a[0])
+    .forEach(([, i]) => {
+      if (left > 0) (out[i]++, left--);
+    });
+  return Object.fromEntries(SPLIT_KINDS.map((k, i) => [k, out[i]])) as SplitMix;
 }
 
 export interface PatternConfig {
@@ -110,14 +188,23 @@ export function defaultShiftDefs(hours: number, role: string): Record<WorkShift,
 export const cycleLength = (blocks: PatternBlock[]) => blocks.reduce((a, b) => a + b.on + b.off, 0);
 export const cycleWorkDays = (blocks: PatternBlock[]) => blocks.reduce((a, b) => a + b.on, 0);
 
+type RhythmLike = Pick<PatternGroup, 'blocks' | 'shiftHours'> & { split?: SplitRule };
+
+/** Days in one full cycle of a group's rhythm. */
+export const groupCycleLength = (g: Pick<PatternGroup, 'blocks'> & { split?: SplitRule }) =>
+  g.split ? splitSequence(g.split).length : cycleLength(g.blocks);
+
+const groupWorkDays = (g: Pick<PatternGroup, 'blocks'> & { split?: SplitRule }) =>
+  g.split ? splitSequence(g.split).filter((t) => t !== 'OFF').length : cycleWorkDays(g.blocks);
+
 /** Average hours a week for a group's rhythm. */
-export const weeklyHours = (g: Pick<PatternGroup, 'blocks' | 'shiftHours'>) => {
-  const len = cycleLength(g.blocks);
-  return len ? (cycleWorkDays(g.blocks) * g.shiftHours * 7) / len : 0;
+export const weeklyHours = (g: RhythmLike) => {
+  const len = groupCycleLength(g);
+  return len ? (groupWorkDays(g) * g.shiftHours * 7) / len : 0;
 };
 
 /** True when the days off move through the week (cycle is not a whole number of weeks). */
-export const daysOffRotate = (g: Pick<PatternGroup, 'blocks'>) => cycleLength(g.blocks) % 7 !== 0;
+export const daysOffRotate = (g: Pick<PatternGroup, 'blocks'> & { split?: SplitRule }) => groupCycleLength(g) % 7 !== 0;
 
 /** Work days in a row that best keep `targetWeekly` hours with `off` days off. */
 export function suggestedWorkDays(shiftHours: number, off: number, targetWeekly: number): number {
@@ -241,15 +328,34 @@ export function generatePatternLines(
     offset: number;
     startIdx: number;
     types: WorkShift[];
+    /** Split-rule line that works one shift type only. */
+    straight?: WorkShift;
   }
   const plans: Plan[] = [];
 
   cfg.groups.forEach((g) => {
-    const types = enabledTypes(g);
-    const L = cycleLength(g.blocks);
+    const types = g.split ? SHIFT_TYPES : enabledTypes(g);
+    const L = groupCycleLength(g);
     if (!types.length || L === 0 || g.lineCount <= 0) return;
     let k = 0;
-    if (g.rotation === 'fixed') {
+    if (g.split) {
+      // Rotating and straight lines follow the same days; each kind is staggered on its own
+      const mix = splitMixOf(g);
+      SPLIT_KINDS.forEach((kind) => {
+        const n = mix[kind] || 0;
+        for (let j = 0; j < n; j++) {
+          plans.push({
+            g,
+            k: ++k,
+            type: kind === 'ROT' ? 'AM' : kind,
+            offset: Math.floor((j * L) / n),
+            startIdx: 0,
+            types,
+            straight: kind === 'ROT' ? undefined : kind
+          });
+        }
+      });
+    } else if (g.rotation === 'fixed') {
       let mix = g.mix;
       const mixTotal = types.reduce((a, t) => a + (mix[t] || 0), 0);
       if (mixTotal !== g.lineCount) mix = proportionalMix(g.lineCount, types, mixTotal ? mix : { AM: 1, PM: 1, MID: 1 });
@@ -266,6 +372,13 @@ export function generatePatternLines(
 
   // 1) Pure rhythm for every line
   const rows: ShiftType[][] = plans.map((p) => {
+    if (p.g.split) {
+      const seq = splitSequence(p.g.split);
+      return dateColumns.map((_, d) => {
+        const t = seq[(d + p.offset) % seq.length];
+        return p.straight && t !== 'OFF' ? p.straight : t;
+      });
+    }
     const cycle: { work: boolean; block: number }[] = [];
     p.g.blocks.forEach((b, bi) => {
       for (let i = 0; i < b.on; i++) cycle.push({ work: true, block: bi });
@@ -292,6 +405,8 @@ export function generatePatternLines(
 
     rows.forEach((row, ri) => {
       const g = plans[ri].g;
+      // A split rotation is a fixed rule (e.g. 2 off before nights, 4 off after), so leave it as built
+      if (g.split) return;
       const worked = row.filter((t) => t !== 'OFF').length;
       let diff = Math.round((targetHours - worked * g.shiftHours) / g.shiftHours);
       const picked: number[] = [];
@@ -335,7 +450,7 @@ export function generatePatternLines(
   return plans.map((p, i) => {
     const shiftsByDate: Record<string, ShiftDetail> = {};
     dateColumns.forEach((c, d) => (shiftsByDate[c.dateKey] = makePatternShift(rows[i][d], p.g)));
-    const kind = p.g.rotation === 'fixed' ? p.type : 'Rot';
+    const kind = p.g.split ? (p.straight ? `${p.straight} only` : 'Split') : p.g.rotation === 'fixed' ? p.type : 'Rot';
     return {
       id: patternLineId(p.g.id, p.k),
       lineIndex: i,

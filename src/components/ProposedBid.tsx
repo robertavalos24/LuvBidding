@@ -9,6 +9,7 @@ import { DateColumnInfo, DifferentialRates, ScheduleDataset, ShiftType } from '.
 import { getShiftStyles } from '../utils/shiftParser';
 import { exportAnalyzedDataset } from '../utils/exporter';
 import { PatternBuilder } from './PatternBuilder';
+import { NumberField } from './NumberField';
 import { PatternConfig, defaultPatternConfig, generatePatternLines, groupForLine, makePatternShift } from '../utils/patterns';
 import {
   EMPTY_PROPOSAL,
@@ -612,7 +613,8 @@ const Stepper: React.FC<{
     >
       <Minus className="w-3.5 h-3.5" />
     </button>
-    <span className="w-6 text-center text-[13px] font-extrabold font-tabular text-slate-900">+{value}</span>
+    <span className="text-[13px] font-extrabold text-slate-400">+</span>
+    <NumberField value={value} min={0} max={20} onChange={onChange} label={`Extra ${label}`} className="!w-7 -ml-1" />
     <button
       onClick={() => onChange(value + 1)}
       className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100"

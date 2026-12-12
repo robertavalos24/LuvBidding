@@ -130,6 +130,14 @@ export default function App() {
             return false;
           }
           if (filters.shiftTypeFilter === 'NO_MID' && line.totalMIDShifts > 0) return false;
+          if (filters.shiftTypeFilter.startsWith('MOSTLY_')) {
+            // Keep lines that work the picked shift type more than either other type.
+            // Evenly rotating lines (same count of each) only show under "All".
+            const counts = { AM: line.totalAMShifts, PM: line.totalPMShifts, MID: line.totalMIDShifts };
+            const key = filters.shiftTypeFilter.slice(7) as keyof typeof counts;
+            const others = (Object.keys(counts) as (keyof typeof counts)[]).filter((k) => k !== key).map((k) => counts[k]);
+            if (counts[key] <= Math.max(...others)) return false;
+          }
         }
 
         // Weekend Shift Filter (Saturday and Sunday assignments)

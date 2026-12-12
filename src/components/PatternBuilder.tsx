@@ -1,4 +1,5 @@
 import React from 'react';
+import { NumberField } from './NumberField';
 import { Plus, Minus, X, Scale, Sunrise, Sun, Moon, Wand2, RotateCw, CalendarCheck2, ChevronDown, Layers } from 'lucide-react';
 import { DateColumnInfo, ScheduleLine } from '../types/schedule';
 import {
@@ -8,7 +9,14 @@ import {
   Rotation,
   SHIFT_TYPES,
   WorkShift,
-  cycleLength,
+  DEFAULT_SPLIT,
+  SPLIT_KINDS,
+  SplitLineKind,
+  resizeSplitMix,
+  splitMixOf,
+  SplitRule,
+  groupCycleLength,
+  splitSequence,
   daysOffRotate,
   defaultShiftDefs,
   enabledTypes,
@@ -46,6 +54,22 @@ const ROTATIONS: { id: Rotation; label: string; hint: string }[] = [
   { id: 'block', label: 'Rotate each stretch', hint: 'Next shift type after every days-off break' },
   { id: 'twoBlocks', label: 'Rotate every 2 stretches', hint: 'Next shift type after two breaks' }
 ];
+
+const SPLIT_KIND_META: Record<SplitLineKind, { label: string; tint: string }> = {
+  ROT: { label: 'Rotating AM → PM → nights', tint: 'text-swa-blue-dark' },
+  AM: { label: 'Straight AM', tint: 'text-amber-700' },
+  PM: { label: 'Straight PM', tint: 'text-orange-700' },
+  MID: { label: 'Straight nights (MID)', tint: 'text-indigo-700' }
+};
+
+type ShiftTypeOrOff = 'AM' | 'PM' | 'MID' | 'OFF' | 'W';
+const PREVIEW_CLS: Record<ShiftTypeOrOff, string> = {
+  W: 'bg-swa-blue text-white',
+  AM: 'bg-amber-200 text-amber-900',
+  PM: 'bg-orange-300 text-orange-950',
+  MID: 'bg-indigo-900 text-white',
+  OFF: 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+};
 
 const GROUP_COLORS = ['bg-swa-blue', 'bg-swa-red', 'bg-amber-500', 'bg-emerald-600', 'bg-indigo-600', 'bg-slate-600'];
 
@@ -197,6 +221,7 @@ export const PatternBuilder: React.FC<PatternBuilderProps> = ({
 
 /** Change a group's line count, keeping its shift-type split. */
 function resizeGroup(g: PatternGroup, lineCount: number, weights: Record<WorkShift, number>): PatternGroup {
+  if (g.split) return { ...g, lineCount, splitMix: resizeSplitMix(splitMixOf(g), lineCount) };
   const types = enabledTypes(g);
   const mixTotal = types.reduce((a, t) => a + g.mix[t], 0);
   return { ...g, lineCount, mix: proportionalMix(lineCount, types, mixTotal ? g.mix : weights) };
@@ -224,7 +249,11 @@ const GroupCard: React.FC<{
   const rotates = daysOffRotate(g);
 
   const setHours = (h: number) => {
-    const shifts = defaultShiftDefs(h, role);
+    const defs = defaultShiftDefs(h, role);
+    // The split rotation always uses all three shift types
+    const shifts = g.split
+      ? (Object.fromEntries(SHIFT_TYPES.map((t) => [t, { ...defs[t], enabled: true }])) as PatternGroup['shifts'])
+      : defs;
     const next: PatternGroup = {
       ...g,
       shiftHours: h,
@@ -247,12 +276,42 @@ const GroupCard: React.FC<{
     onChange({ ...next, mix: proportionalMix(g.lineCount, enabledTypes(next), weights), rotation: enabledTypes(next).length < 2 ? 'fixed' : g.rotation });
   };
 
-  // One cycle preview
-  const preview: boolean[] = [];
-  g.blocks.forEach((b) => {
-    for (let i = 0; i < b.on; i++) preview.push(true);
-    for (let i = 0; i < b.off; i++) preview.push(false);
-  });
+  const split = g.split;
+  const setSplit = (patch: Partial<SplitRule>) => {
+    if (!split) return;
+    const next = { ...split, ...patch };
+    (Object.keys(next) as (keyof SplitRule)[]).forEach((k) => {
+      next[k] = Math.max(k === 'splitRepeats' ? 1 : 0, Math.min(14, next[k]));
+    });
+    if (next.am + next.pm + next.nights === 0) return; // the rotation needs some work days
+    onChange({ ...g, split: next });
+  };
+  const setSplitKind = (kind: SplitLineKind, v: number) => {
+    const cur = splitMixOf(g);
+    const mix = { ...cur, [kind]: Math.max(0, Math.min(200, v)) };
+    // Straight lines come out of (or go back to) the rotating lines, so the group size stays put
+    if (kind !== 'ROT') {
+      const delta = mix[kind] - cur[kind];
+      mix.ROT = Math.max(0, cur.ROT - delta);
+    }
+    const lineCount = SPLIT_KINDS.reduce((a, k) => a + mix[k], 0);
+    if (lineCount < 1) return;
+    onChange({ ...g, splitMix: mix, lineCount });
+  };
+  const allOn = (shifts: PatternGroup['shifts']) =>
+    Object.fromEntries(SHIFT_TYPES.map((t) => [t, { ...shifts[t], enabled: true }])) as PatternGroup['shifts'];
+  const useSplit = (on: boolean) =>
+    onChange(
+      on
+        ? // AM/PM/nights coverage lines up cleanly on 8-hour shifts, so start there
+          { ...g, split: g.split ?? { ...DEFAULT_SPLIT }, shifts: allOn(g.split ? g.shifts : defaultShiftDefs(8, role)), shiftHours: g.split ? g.shiftHours : 8 }
+        : { ...g, split: undefined }
+    );
+
+  // One cycle preview: shift type per day
+  const preview: ShiftTypeOrOff[] = split
+    ? splitSequence(split)
+    : g.blocks.flatMap((b) => [...Array(b.on).fill('W'), ...Array(b.off).fill('OFF')]);
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
@@ -261,11 +320,16 @@ const GroupCard: React.FC<{
         <span className={`w-8 h-8 rounded-lg ${color} text-white font-extrabold flex items-center justify-center`}>{g.id}</span>
         <div className="flex-1 min-w-[180px]">
           <div className="text-[14px] font-extrabold text-slate-900">
-            {g.shiftHours}-hour lines · {simple ? `${on} on / ${off} off` : g.blocks.map((b) => `${b.on}-${b.off}`).join(', ')}
+            {g.shiftHours}-hour lines ·{' '}
+            {split
+              ? `split ${split.am} AM / ${split.pm} PM, ${split.nights} nights`
+              : simple
+              ? `${on} on / ${off} off`
+              : g.blocks.map((b) => `${b.on}-${b.off}`).join(', ')}
           </div>
           <div className="text-[11px] text-slate-500">
             {wk.toFixed(1)} h/week on average ·{' '}
-            {g.rotation === 'fixed' ? 'same shift type' : `rotates ${types.join(' → ')}`}
+            {split ? 'AM → PM → nights rotation' : g.rotation === 'fixed' ? 'same shift type' : `rotates ${types.join(' → ')}`}
           </div>
         </div>
         <Stepper label="lines" value={g.lineCount} onChange={setCount} />
@@ -287,13 +351,42 @@ const GroupCard: React.FC<{
             />
           </FieldRow>
 
-          {simple ? (
+          <FieldRow label="Rhythm">
+            <Segment
+              options={[
+                { value: 0, label: 'Work / days off' },
+                { value: 1, label: 'Split AM-PM + nights' }
+              ]}
+              value={split ? 1 : 0}
+              onChange={(v) => useSplit(v === 1)}
+            />
+          </FieldRow>
+
+          {split ? (
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+              <FieldRow label="Split stretch">
+                <Stepper label="AM" min={0} max={14} value={split.am} onChange={(v) => setSplit({ am: v })} />
+                <Stepper label="PM" min={0} max={14} value={split.pm} onChange={(v) => setSplit({ pm: v })} />
+                <Stepper label="off" min={0} max={14} value={split.offAfterSplit} onChange={(v) => setSplit({ offAfterSplit: v })} />
+              </FieldRow>
+              <FieldRow label="Split stretches">
+                <Stepper label="before nights" min={1} max={6} value={split.splitRepeats} onChange={(v) => setSplit({ splitRepeats: v })} />
+              </FieldRow>
+              <FieldRow label="Off before nights">
+                <Stepper label="days" min={0} max={14} value={split.offBeforeNights} onChange={(v) => setSplit({ offBeforeNights: v })} />
+              </FieldRow>
+              <FieldRow label="Night block">
+                <Stepper label="nights" min={0} max={14} value={split.nights} onChange={(v) => setSplit({ nights: v })} />
+                <Stepper label="off after" min={0} max={14} value={split.offAfterNights} onChange={(v) => setSplit({ offAfterNights: v })} />
+              </FieldRow>
+            </div>
+          ) : simple ? (
             <>
               <FieldRow label="Days off in a row">
                 <Segment options={[3, 4, 5, 6, 7].map((n) => ({ value: n, label: `${n}` }))} value={off} onChange={setOff} />
               </FieldRow>
               <FieldRow label="Work days in a row">
-                <Stepper label="days" value={on} onChange={setOn} />
+                <Stepper label="days" max={10} value={on} onChange={setOn} />
                 {on !== suggested && (
                   <button onClick={() => setOn(suggested)} className="text-[12px] font-semibold text-swa-blue hover:underline">
                     Use {suggested} (closest to today's hours)
@@ -316,18 +409,18 @@ const GroupCard: React.FC<{
 
           <div>
             <div className="flex flex-wrap gap-0.5">
-              {preview.map((w, i) => (
+              {preview.map((t, i) => (
                 <span
                   key={i}
-                  className={`w-5 h-5 rounded text-[9px] font-bold flex items-center justify-center ${w ? 'bg-swa-blue text-white' : 'bg-emerald-50 text-emerald-700 border border-emerald-100'}`}
-                  title={`Day ${i + 1}: ${w ? `work ${g.shiftHours} h` : 'off'}`}
+                  className={`w-5 h-5 rounded text-[8px] font-bold flex items-center justify-center ${PREVIEW_CLS[t]}`}
+                  title={`Day ${i + 1}: ${t === 'OFF' ? 'off' : `${t === 'W' ? 'work' : t} ${g.shiftHours} h`}`}
                 >
-                  {w ? g.shiftHours : '·'}
+                  {t === 'OFF' ? '·' : t === 'W' ? g.shiftHours : t === 'MID' ? 'M' : t[0]}
                 </span>
               ))}
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-              <span className="text-slate-500">Repeats every {cycleLength(g.blocks)} days</span>
+              <span className="text-slate-500">Repeats every {groupCycleLength(g)} days</span>
               {rotates ? (
                 <span className="flex items-center gap-1 font-semibold text-emerald-700">
                   <RotateCw className="w-3 h-3" />
@@ -339,7 +432,11 @@ const GroupCard: React.FC<{
                   Days off land on the same weekdays
                 </span>
               )}
-              {matchHours && adjust !== 0 && (
+              {split ? (
+                <span className="text-slate-500">
+                  {(wk * weeks).toFixed(0)} h per line vs. {(targetWeekly * weeks).toFixed(0)} h today · split rotation is kept exactly as set
+                </span>
+              ) : matchHours && adjust !== 0 && (
                 <span className="text-slate-500">
                   ~{Math.abs(adjust)} shift{Math.abs(adjust) === 1 ? '' : 's'} {adjust > 0 ? 'dropped' : 'added'} per line to match hours
                 </span>
@@ -355,7 +452,7 @@ const GroupCard: React.FC<{
               const def = g.shifts[t];
               return (
                 <div key={t} className={`flex flex-wrap items-center gap-2 rounded-xl border px-2.5 py-1.5 ${def.enabled ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100 opacity-70'}`}>
-                  <input type="checkbox" checked={def.enabled} onChange={() => toggleType(t)} className="w-4 h-4 accent-[#304CB2] cursor-pointer" aria-label={`Use ${TYPE_META[t].label}`} />
+                  <input type="checkbox" checked={def.enabled} disabled={!!split} onChange={() => toggleType(t)} className="w-4 h-4 accent-[#304CB2] cursor-pointer" aria-label={`Use ${TYPE_META[t].label}`} />
                   {TYPE_META[t].icon}
                   <span className={`text-[12px] font-bold w-24 ${TYPE_META[t].tint}`}>{TYPE_META[t].label}</span>
                   <input
@@ -367,15 +464,38 @@ const GroupCard: React.FC<{
                     aria-label={`${TYPE_META[t].label} start time`}
                   />
                   <span className="text-[12px] text-slate-500 font-tabular">→ {endTime(def.start, g.shiftHours)}</span>
-                  {g.rotation === 'fixed' && def.enabled && (
+                  {!split && g.rotation === 'fixed' && def.enabled && (
                     <span className="ml-auto">
-                      <Stepper label="lines" value={g.mix[t]} onChange={(v) => setMix(t, v)} small />
+                      <Stepper label="lines" min={0} value={g.mix[t]} onChange={(v) => setMix(t, v)} small />
                     </span>
                   )}
                 </div>
               );
             })}
           </div>
+          {split ? (
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+              <div className="text-[12px] font-bold text-slate-800">Lines in this group</div>
+              <p className="text-[11px] text-slate-500 mb-2">
+                Every line follows the same work days and days off. Rotating lines go AM → PM → nights; straight lines work one
+                shift type on those same days.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {SPLIT_KINDS.map((kind) => (
+                  <div key={kind} className="flex items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-2.5 py-1.5">
+                    <span className={`text-[12px] font-bold ${SPLIT_KIND_META[kind].tint}`}>{SPLIT_KIND_META[kind].label}</span>
+                    <Stepper
+                      label="lines"
+                      small
+                      min={0}
+                      value={splitMixOf(g)[kind]}
+                      onChange={(v) => setSplitKind(kind, v)}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
             {ROTATIONS.map((r) => (
               <button
@@ -393,6 +513,7 @@ const GroupCard: React.FC<{
               </button>
             ))}
           </div>
+          )}
         </div>
       </div>
 
@@ -411,6 +532,7 @@ const GroupCard: React.FC<{
                   ...g,
                   shiftHours: p.shiftHours,
                   blocks: p.blocks.map((b) => ({ ...b })),
+                  split: undefined,
                   shifts: p.shiftHours === g.shiftHours ? g.shifts : defaultShiftDefs(p.shiftHours, role)
                 };
                 onChange({ ...next, mix: proportionalMix(g.lineCount, enabledTypes(next), weights) });
@@ -450,13 +572,29 @@ function Segment<T extends number>({ options, value, onChange }: { options: { va
   );
 }
 
-const Stepper: React.FC<{ label: string; value: number; onChange: (v: number) => void; small?: boolean }> = ({ label, value, onChange, small }) => (
+const Stepper: React.FC<{ label: string; value: number; onChange: (v: number) => void; small?: boolean; min?: number; max?: number }> = ({
+  label,
+  value,
+  onChange,
+  small,
+  min = 1,
+  max = 200
+}) => (
   <span className={`inline-flex items-center gap-0.5 rounded-xl border border-slate-200 bg-white pl-1 pr-2 ${small ? 'py-0' : 'py-0.5'}`}>
-    <button onClick={() => onChange(value - 1)} className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100" aria-label={`Fewer ${label}`}>
+    <button
+      onClick={() => onChange(Math.max(min, value - 1))}
+      disabled={value <= min}
+      className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+      aria-label={`Fewer ${label}`}
+    >
       <Minus className="w-3.5 h-3.5" />
     </button>
-    <span className="w-6 text-center text-[13px] font-extrabold font-tabular text-slate-900">{value}</span>
-    <button onClick={() => onChange(value + 1)} className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100" aria-label={`More ${label}`}>
+    <NumberField value={value} min={min} max={max} onChange={onChange} label={label} />
+    <button
+      onClick={() => onChange(Math.min(max, value + 1))}
+      className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100"
+      aria-label={`More ${label}`}
+    >
       <Plus className="w-3.5 h-3.5" />
     </button>
     <span className="text-[11px] font-semibold text-slate-500 ml-0.5">{label}</span>
