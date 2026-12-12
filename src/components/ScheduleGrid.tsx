@@ -191,12 +191,12 @@ export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
     }
   ];
 
-  const shiftChips: { id: FilterState['shiftTypeFilter']; label: string; icon?: React.ReactNode; on: string }[] = [
-    { id: 'ALL', label: 'All', on: 'bg-white text-slate-900 shadow-sm' },
-    { id: 'AM', label: 'AM', icon: <Sunrise className="w-3.5 h-3.5 text-amber-600" />, on: 'bg-amber-100 text-amber-950 shadow-sm' },
-    { id: 'PM', label: 'PM', icon: <Sunset className="w-3.5 h-3.5 text-orange-600" />, on: 'bg-orange-100 text-orange-950 shadow-sm' },
-    { id: 'MID', label: 'MID', icon: <Moon className="w-3.5 h-3.5 text-indigo-400" />, on: 'bg-indigo-900 text-white shadow-sm' },
-    { id: 'NO_MID', label: 'No nights', on: 'bg-emerald-100 text-emerald-900 shadow-sm' }
+  const shiftChips: { id: FilterState['shiftTypeFilter']; label: string; hint: string; icon?: React.ReactNode; on: string }[] = [
+    { id: 'ALL', label: 'All', hint: 'Show every line', on: 'bg-white text-slate-900 shadow-sm' },
+    { id: 'MOSTLY_AM', label: 'AM', hint: 'Lines that work AM more than any other shift', icon: <Sunrise className="w-3.5 h-3.5 text-amber-600" />, on: 'bg-amber-100 text-amber-950 shadow-sm' },
+    { id: 'MOSTLY_PM', label: 'PM', hint: 'Lines that work PM more than any other shift', icon: <Sunset className="w-3.5 h-3.5 text-orange-600" />, on: 'bg-orange-100 text-orange-950 shadow-sm' },
+    { id: 'MOSTLY_MID', label: 'MID', hint: 'Lines that work MID (nights) more than any other shift', icon: <Moon className="w-3.5 h-3.5 text-indigo-400" />, on: 'bg-indigo-900 text-white shadow-sm' },
+    { id: 'NO_MID', label: 'No nights', hint: 'Lines with no MID shifts at all', on: 'bg-emerald-100 text-emerald-900 shadow-sm' }
   ];
 
   const stickyStat = lockStats;
@@ -248,6 +248,7 @@ export const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                   key={c.id}
                   onClick={() => onFiltersChange({ ...filters, shiftTypeFilter: c.id })}
                   aria-pressed={active}
+                  title={c.hint}
                   className={`shrink-0 flex items-center gap-1 rounded-lg px-2.5 py-1 text-[12px] font-semibold transition-colors ${
                     active ? c.on : 'text-slate-600 hover:text-slate-900'
                   }`}

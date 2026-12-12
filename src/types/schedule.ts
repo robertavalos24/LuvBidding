@@ -80,7 +80,11 @@ export type ShiftTypeFilter =
   | 'AM_ONLY'
   | 'PM_ONLY'
   | 'MID_ONLY'
-  | 'NO_MID';
+  | 'NO_MID'
+  /** The line works this shift type more than any other. */
+  | 'MOSTLY_AM'
+  | 'MOSTLY_PM'
+  | 'MOSTLY_MID';
 
 export type WeekendShiftFilter =
   | 'ALL'

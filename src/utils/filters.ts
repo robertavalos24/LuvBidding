@@ -44,7 +44,10 @@ const SHIFT_LABELS: Record<string, string> = {
   AM_ONLY: 'AM only',
   PM_ONLY: 'PM only',
   MID_ONLY: 'MID only',
-  NO_MID: 'No nights'
+  NO_MID: 'No nights',
+  MOSTLY_AM: 'Mostly AM',
+  MOSTLY_PM: 'Mostly PM',
+  MOSTLY_MID: 'Mostly MID'
 };
 
 const WEEKEND_LABELS: Record<string, string> = {

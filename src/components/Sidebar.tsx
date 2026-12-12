@@ -144,6 +144,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="field"
           >
             <option value="ALL">Any shifts</option>
+            <option value="MOSTLY_AM">Mostly mornings (AM)</option>
+            <option value="MOSTLY_PM">Mostly afternoons (PM)</option>
+            <option value="MOSTLY_MID">Mostly overnights (MID)</option>
             <option value="AM">Has morning (AM) shifts</option>
             <option value="PM">Has afternoon (PM) shifts</option>
             <option value="MID">Has overnight (MID) shifts</option>
