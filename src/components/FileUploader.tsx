@@ -10,6 +10,7 @@ import { ScheduleDataset, DateColumnInfo, ScheduleLine, DifferentialRates, Sheet
 import { buildDateColumnInfos, parseShift, calculateLineMetrics, parseDateHeader, normalizeLineKey } from '../utils/shiftParser';
 import { generateSampleDataset } from '../utils/sampleData';
 import { exportAnalyzedDataset } from '../utils/exporter';
+import { AppBanner } from './AppBanner';
 
 interface FileUploaderProps {
   onDatasetLoaded: (dataset: ScheduleDataset) => void;
@@ -1031,19 +1032,9 @@ export const FileUploader: React.FC<FileUploaderProps> = ({ onDatasetLoaded, rat
 
   return (
     <div className="max-w-5xl mx-auto py-8 sm:py-12 px-4 sm:px-6">
-      {/* Hero */}
-      <div className="text-center mb-8 rise-in">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/80 border border-slate-200 shadow-[var(--shadow-1)] text-[12px] font-semibold text-swa-blue-dark mb-4">
-          <Sparkles className="w-3.5 h-3.5 text-swa-yellow" />
-          Part of the LUV family · Trader · Tracker · Bidder
-        </div>
-        <h2 className="hero-title text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight">
-          Find your best bid line
-        </h2>
-        <p className="mt-3 text-[15px] sm:text-base text-slate-600 max-w-2xl mx-auto">
-          Upload the bid workbook and instantly compare every line: weekends off, AM / PM / MID mix,
-          hours and night pay. Then build a proposed bid with extra holiday coverage.
-        </p>
+      {/* Brand banner */}
+      <div className="mb-8 rise-in">
+        <AppBanner />
       </div>
 
       {/* Input card */}
