@@ -93,6 +93,14 @@ export const AutoBuild: React.FC<{
             label="Split rotation (AM → PM → nights)"
             hint="3 AM, 3 PM, 3 off · 2 off before 6 nights, 4 off after"
           />
+          <div className={`ml-7 ${s.allowRotation ? '' : 'opacity-40 pointer-events-none'}`}>
+            <Toggle
+              on={s.allowNoNights}
+              onClick={() => set({ allowNoNights: !s.allowNoNights })}
+              label="Drop nights when MID is covered"
+              hint="If other lines already meet the MID minimum, some split lines can be AM/PM only (3 AM, 3 PM, 3 off)."
+            />
+          </div>
           <Toggle
             on={s.allowStraight}
             onClick={() => set({ allowStraight: !s.allowStraight })}
@@ -185,6 +193,7 @@ export const AutoBuild: React.FC<{
               <span>
                 {[
                   result.byKind.ROT && `${result.byKind.ROT} rotating`,
+                  result.byKind.AMPM && `${result.byKind.AMPM} AM/PM (no nights)`,
                   result.byKind.AM && `${result.byKind.AM} straight AM`,
                   result.byKind.PM && `${result.byKind.PM} straight PM`,
                   result.byKind.MID && `${result.byKind.MID} straight MID`
