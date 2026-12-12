@@ -35,6 +35,8 @@ export interface ProposedState {
   optimizer?: OptimizerSettings;
   /** Show the auto-build panel above the pattern. */
   autoBuild?: boolean;
+  /** Ids of lines deleted from the proposal (today's, pattern, extra-staff or blank lines). */
+  removed?: string[];
 }
 
 export const EMPTY_PROPOSAL: ProposedState = { surges: {}, edits: {}, blankLines: 0 };
@@ -57,7 +59,8 @@ export function loadProposal(fileName: string, sheet: string): ProposedState {
       pattern: normalizePattern(parsed.pattern),
       usePattern: !!parsed.usePattern && !!normalizePattern(parsed.pattern),
       optimizer: normalizeOptimizer(parsed.optimizer),
-      autoBuild: !!parsed.autoBuild
+      autoBuild: !!parsed.autoBuild,
+      removed: Array.isArray(parsed.removed) ? parsed.removed.filter((x: unknown) => typeof x === 'string') : []
     };
   } catch {
     return EMPTY_PROPOSAL;
@@ -67,7 +70,7 @@ export function loadProposal(fileName: string, sheet: string): ProposedState {
 export function saveProposal(fileName: string, sheet: string, state: ProposedState) {
   try {
     const empty =
-      !Object.keys(state.surges).length && !Object.keys(state.edits).length && !state.blankLines && !state.pattern && !state.optimizer;
+      !Object.keys(state.surges).length && !Object.keys(state.edits).length && !state.blankLines && !state.pattern && !state.optimizer && !state.removed?.length;
     if (empty) localStorage.removeItem(storageKey(fileName, sheet));
     else localStorage.setItem(storageKey(fileName, sheet), JSON.stringify(state));
   } catch {
@@ -238,7 +241,13 @@ export function buildProposedLines(
   }
 
   baseLines.forEach((l) => out.push(finish(l, 'existing')));
-  return out;
+  const removed = new Set(state.removed ?? []);
+  return removed.size ? out.filter((l) => !removed.has(l.id)) : out;
+}
+
+/** Drop deleted ids that belong to pattern lines: a new pattern or rebuild makes new lines under the same ids. */
+export function keepNonPatternRemoved(removed?: string[]): string[] {
+  return (removed ?? []).filter((id) => !id.startsWith('pattern-'));
 }
 
 export interface DayCoverage {
