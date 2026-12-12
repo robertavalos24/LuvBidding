@@ -10,6 +10,8 @@ import { getShiftStyles } from '../utils/shiftParser';
 import { exportAnalyzedDataset } from '../utils/exporter';
 import { PatternBuilder } from './PatternBuilder';
 import { NumberField } from './NumberField';
+import { AutoBuild } from './AutoBuild';
+import { OptimizeResult, OptimizerSettings, defaultOptimizerSettings, optimizeBid } from '../utils/optimizer';
 import { PatternConfig, defaultPatternConfig, generatePatternLines, groupForLine, makePatternShift } from '../utils/patterns';
 import {
   EMPTY_PROPOSAL,
@@ -185,7 +187,7 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
   const startPattern = () =>
     setState((s) => {
       const targetWeekly = targetHours / (dateColumns.length / 7 || 1);
-      return { ...s, usePattern: true, pattern: s.pattern ?? defaultPatternConfig(role, dataset.lines.length, weights, targetWeekly) };
+      return { ...s, usePattern: true, autoBuild: false, pattern: s.pattern ?? defaultPatternConfig(role, dataset.lines.length, weights, targetWeekly) };
     });
 
   // Pattern changes rebuild every line, so edits on the old pattern lines no longer line up
@@ -195,7 +197,37 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
       return { ...s, pattern: cfg, edits };
     });
 
-  const step = (n: number) => (patternOn ? n + 1 : n);
+  /* ---------- auto-build ---------- */
+  // Today's thinnest day per shift is the starting minimum
+  const todayMins = useMemo(() => {
+    const m = { AM: 0, PM: 0, MID: 0 };
+    WORK_SHIFTS.forEach((t) => {
+      const v = dateColumns.map((c) => todayCoverage[c.dateKey]?.[t] ?? 0);
+      m[t] = v.length ? Math.min(...v) : 0;
+    });
+    return m;
+  }, [dateColumns, todayCoverage]);
+  const optimizer: OptimizerSettings = state.optimizer ?? defaultOptimizerSettings(todayMins, dataset.lines.length);
+  const [buildResult, setBuildResult] = useState<OptimizeResult | { error: string } | null>(null);
+  const [builtWith, setBuiltWith] = useState<string | null>(null);
+  const autoBuildOn = !!state.autoBuild;
+
+  const startAutoBuild = () =>
+    setState((s) => ({ ...s, autoBuild: true, optimizer: s.optimizer ?? defaultOptimizerSettings(todayMins, dataset.lines.length) }));
+
+  const runAutoBuild = () => {
+    const splitGroup = state.pattern?.groups.find((g) => g.split);
+    const res = optimizeBid(optimizer, dateColumns, role, splitGroup?.split, splitGroup?.shiftHours ?? 8);
+    setBuildResult(res);
+    setBuiltWith(JSON.stringify(optimizer));
+    if ('error' in res) return;
+    setState((s) => {
+      const edits = Object.fromEntries(Object.entries(s.edits).filter(([id]) => !id.startsWith('pattern-')));
+      return { ...s, autoBuild: true, optimizer, usePattern: true, pattern: res.config, edits };
+    });
+  };
+
+  const step = (n: number) => (patternOn || autoBuildOn ? n + 1 : n);
 
   const visibleLines = onlyChanged
     ? lines.filter((l) => l.proposedKind !== 'existing' || l.editedDates.size > 0)
@@ -240,22 +272,44 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
       </div>
 
       {/* Start from */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 shrink-0" role="radiogroup" aria-label="Start from">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 shrink-0" role="radiogroup" aria-label="Start from">
         <StartCard
-          active={!patternOn}
+          active={!patternOn && !autoBuildOn}
           icon={<ListChecks className="w-5 h-5" />}
           title="Adjust today's lines"
           body="Keep the current bid and add holiday staff or tweak shifts."
-          onClick={() => setState((s) => ({ ...s, usePattern: false }))}
+          onClick={() => setState((s) => ({ ...s, usePattern: false, autoBuild: false }))}
         />
         <StartCard
-          active={patternOn}
+          active={autoBuildOn}
+          icon={<Sparkles className="w-5 h-5" />}
+          title="Auto-build to minimums"
+          body="Pick allowed shift types and minimum staff per shift, then build the fewest lines that cover every day."
+          onClick={startAutoBuild}
+        />
+        <StartCard
+          active={patternOn && !autoBuildOn}
           icon={<Wand2 className="w-5 h-5" />}
           title="Design a new pattern"
           body="10 or 12 hour lines with 4, 5 or 6 days off in a row. Days off rotate and hours stay the same."
           onClick={startPattern}
         />
       </div>
+
+      {autoBuildOn && (
+        <AutoBuild
+          settings={optimizer}
+          onChange={(o) => setState((s) => ({ ...s, optimizer: o }))}
+          onBuild={runAutoBuild}
+          result={buildResult}
+          stale={!!builtWith && builtWith !== JSON.stringify(optimizer)}
+          dateColumns={dateColumns}
+          coverage={newCoverage}
+          todayCoverage={todayCoverage}
+          todayLineCount={dataset.lines.length}
+          holidayByDate={holidayByDate}
+        />
+      )}
 
       {patternOn && state.pattern && patternLines && (
         <PatternBuilder

@@ -10,6 +10,7 @@
 import { DateColumnInfo, DifferentialRates, ScheduleLine, ShiftDetail, ShiftType } from '../types/schedule';
 import { calculateLineMetrics, parseShift } from './shiftParser';
 import { normalizePattern, type PatternConfig } from './patterns';
+import { normalizeOptimizer, type OptimizerSettings } from './optimizer';
 
 export type WorkShift = Exclude<ShiftType, 'OFF'>;
 export const WORK_SHIFTS: WorkShift[] = ['AM', 'PM', 'MID'];
@@ -30,6 +31,10 @@ export interface ProposedState {
   /** A brand-new pattern (e.g. 4×10s, 3×12s) that replaces today's lines. */
   pattern?: PatternConfig;
   usePattern?: boolean;
+  /** Auto-build settings (allowed lines, minimum staff per shift and per day). */
+  optimizer?: OptimizerSettings;
+  /** Show the auto-build panel above the pattern. */
+  autoBuild?: boolean;
 }
 
 export const EMPTY_PROPOSAL: ProposedState = { surges: {}, edits: {}, blankLines: 0 };
@@ -50,7 +55,9 @@ export function loadProposal(fileName: string, sheet: string): ProposedState {
       edits: parsed.edits ?? {},
       blankLines: Number(parsed.blankLines) || 0,
       pattern: normalizePattern(parsed.pattern),
-      usePattern: !!parsed.usePattern && !!normalizePattern(parsed.pattern)
+      usePattern: !!parsed.usePattern && !!normalizePattern(parsed.pattern),
+      optimizer: normalizeOptimizer(parsed.optimizer),
+      autoBuild: !!parsed.autoBuild
     };
   } catch {
     return EMPTY_PROPOSAL;
@@ -60,7 +67,7 @@ export function loadProposal(fileName: string, sheet: string): ProposedState {
 export function saveProposal(fileName: string, sheet: string, state: ProposedState) {
   try {
     const empty =
-      !Object.keys(state.surges).length && !Object.keys(state.edits).length && !state.blankLines && !state.pattern;
+      !Object.keys(state.surges).length && !Object.keys(state.edits).length && !state.blankLines && !state.pattern && !state.optimizer;
     if (empty) localStorage.removeItem(storageKey(fileName, sheet));
     else localStorage.setItem(storageKey(fileName, sheet), JSON.stringify(state));
   } catch {

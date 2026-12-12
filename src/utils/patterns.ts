@@ -88,6 +88,11 @@ export interface PatternGroup {
    * work the same days on one shift type only.
    */
   splitMix?: SplitMix;
+  /**
+   * Start day in the cycle for each line, by kind (set by the auto-build).
+   * Used only while the count still matches; otherwise lines are evenly staggered.
+   */
+  offsets?: Partial<Record<SplitLineKind, number[]>>;
 }
 
 export type SplitLineKind = 'ROT' | WorkShift;
@@ -299,6 +304,12 @@ export function makePatternShift(type: ShiftType, g: PatternGroup): ShiftDetail 
   return { raw: `${start} - ${end}`, type, startTime: start, endTime: end, durationHours: g.shiftHours, isMeeting: false, isOffice: false };
 }
 
+/** A line's start day in its cycle: the auto-build's pick, or an even stagger. */
+function offsetFor(g: PatternGroup, kind: SplitLineKind, j: number, n: number, L: number) {
+  const set = g.offsets?.[kind];
+  return set && set.length === n ? ((set[j] % L) + L) % L : Math.floor((j * L) / n);
+}
+
 export const patternLineId = (groupId: string, k: number) => `pattern-${groupId}-${k}`;
 
 /** Which group a generated line belongs to. */
@@ -348,7 +359,7 @@ export function generatePatternLines(
             g,
             k: ++k,
             type: kind === 'ROT' ? 'AM' : kind,
-            offset: Math.floor((j * L) / n),
+            offset: offsetFor(g, kind, j, n, L),
             startIdx: 0,
             types,
             straight: kind === 'ROT' ? undefined : kind
@@ -361,7 +372,7 @@ export function generatePatternLines(
       if (mixTotal !== g.lineCount) mix = proportionalMix(g.lineCount, types, mixTotal ? mix : { AM: 1, PM: 1, MID: 1 });
       types.forEach((t) => {
         const n = mix[t] || 0;
-        for (let j = 0; j < n; j++) plans.push({ g, k: ++k, type: t, offset: Math.floor((j * L) / n), startIdx: 0, types });
+        for (let j = 0; j < n; j++) plans.push({ g, k: ++k, type: t, offset: offsetFor(g, t, j, n, L), startIdx: 0, types });
       });
     } else {
       for (let i = 0; i < g.lineCount; i++) {
