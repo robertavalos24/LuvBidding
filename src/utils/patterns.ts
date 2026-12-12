@@ -461,7 +461,7 @@ export function generatePatternLines(
   return plans.map((p, i) => {
     const shiftsByDate: Record<string, ShiftDetail> = {};
     dateColumns.forEach((c, d) => (shiftsByDate[c.dateKey] = makePatternShift(rows[i][d], p.g)));
-    const kind = p.g.split ? (p.straight ? `${p.straight} only` : 'Split') : p.g.rotation === 'fixed' ? p.type : 'Rot';
+    const kind = p.g.split ? (p.straight ? `${p.straight} only` : p.g.split.nights ? 'Split' : 'AM/PM') : p.g.rotation === 'fixed' ? p.type : 'Rot';
     return {
       id: patternLineId(p.g.id, p.k),
       lineIndex: i,

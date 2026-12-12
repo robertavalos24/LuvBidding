@@ -1,29 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>LUV BIDDER</title>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="lb-bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#192D74"/>
       <stop offset="0.6" stop-color="#304CB2"/>
       <stop offset="1" stop-color="#3B5BD6"/>
     </linearGradient>
-    <linearGradient id="heart" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="lb-pick" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#F91124"/>
-      <stop offset="0.55" stop-color="#FF6A3D"/>
-      <stop offset="1" stop-color="#FFBF27"/>
-    </linearGradient>
-    <linearGradient id="stripe" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#F91124"/>
-      <stop offset="0.45" stop-color="#FF6A3D"/>
+      <stop offset="0.5" stop-color="#FF6A3D"/>
       <stop offset="1" stop-color="#FFBF27"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <!-- calendar sheet -->
-  <rect x="112" y="124" width="288" height="272" rx="40" fill="#FFFFFF"/>
-  <rect x="112" y="124" width="288" height="64" rx="40" fill="url(#stripe)"/>
-  <rect x="112" y="160" width="288" height="28" fill="url(#stripe)"/>
-  <rect x="176" y="100" width="24" height="56" rx="12" fill="#E9ECF7"/>
-  <rect x="312" y="100" width="24" height="56" rx="12" fill="#E9ECF7"/>
-  <!-- heart with bid line -->
-  <path d="M256 368s-96-55-96-126a52 52 0 0 1 96-28 52 52 0 0 1 96 28c0 71-96 126-96 126Z" fill="url(#heart)"/>
-  <path d="M190 270h36l18-34 26 62 18-28h34" fill="none" stroke="#192D74" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="512" height="512" rx="112" fill="url(#lb-bg)"/>
+  <!-- bid sheet -->
+  <rect x="84" y="128" width="320" height="280" rx="44" fill="#FFFFFF"/>
+  <!-- other lines -->
+  <g fill="#D5DBF0">
+    <rect x="116" y="164" width="72" height="52" rx="16"/>
+    <rect x="208" y="164" width="72" height="52" rx="16"/>
+    <rect x="300" y="164" width="72" height="52" rx="16"/>
+    <rect x="116" y="320" width="72" height="52" rx="16"/>
+    <rect x="208" y="320" width="72" height="52" rx="16"/>
+    <rect x="300" y="320" width="72" height="52" rx="16"/>
+  </g>
+  <!-- the line you pick -->
+  <rect x="104" y="234" width="280" height="68" rx="34" fill="url(#lb-pick)"/>
+  <!-- pick badge -->
+  <circle cx="392" cy="140" r="76" fill="#FFBF27" stroke="#192D74" stroke-width="18"/>
+  <path d="M358 142l24 24 44-48" fill="none" stroke="#192D74" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

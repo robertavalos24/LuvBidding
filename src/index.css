@@ -333,3 +333,17 @@ details[open] > summary .chev {
     animation: none !important;
   }
 }
+
+/* Start-screen brand banner */
+.app-banner {
+  background: linear-gradient(120deg, #192d74 0%, #304cb2 58%, #3b5bd6 100%);
+}
+.app-banner::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: linear-gradient(90deg, #f91124 0%, #ff6a3d 45%, #ffbf27 100%);
+}
