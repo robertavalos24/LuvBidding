@@ -1,0 +1,6 @@
+{
+  "name": "Schedule Bidding Assistant",
+  "description": "Employee schedule line bidding analyzer with automatic shift categorization, weekend metrics, and role pay differentials (Associate, Scheduler, Senior, Supervisor).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
