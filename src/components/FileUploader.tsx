@@ -1030,231 +1030,196 @@ export const FileUploader: React.FC<FileUploaderProps> = ({ onDatasetLoaded, rat
   };
 
   return (
-    <div className="max-w-4xl mx-auto py-10 px-6">
-      {/* Hero Welcome */}
-      <div className="text-center mb-8">
-        <div className="inline-flex items-center gap-2 px-3 py-1 bg-sky-50 border border-sky-200/80 rounded-full text-xs font-semibold text-sky-900 mb-3">
-          <Sparkles className="w-3.5 h-3.5 text-sky-600" />
-          <span>Employee Shift & Schedule Bidding Assistant</span>
+    <div className="max-w-5xl mx-auto py-8 sm:py-12 px-4 sm:px-6">
+      {/* Hero */}
+      <div className="text-center mb-8 rise-in">
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/80 border border-slate-200 shadow-[var(--shadow-1)] text-[12px] font-semibold text-swa-blue-dark mb-4">
+          <Sparkles className="w-3.5 h-3.5 text-swa-yellow" />
+          Part of the LUV family · Trader · Tracker · Bidder
         </div>
-        <h2 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
-          Evaluate & Optimize Schedule Bidding Lines
+        <h2 className="hero-title text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight">
+          Find your best bid line
         </h2>
-        <p className="mt-2 text-base text-slate-600 max-w-2xl mx-auto">
-          Analyze employee roster lines. Automatically categorizes AM, PM, and MID shifts, tracks full weekend rest, and projects dynamic role differentials across all tabs.
+        <p className="mt-3 text-[15px] sm:text-base text-slate-600 max-w-2xl mx-auto">
+          Upload the bid workbook and instantly compare every line: weekends off, AM / PM / MID mix,
+          hours and night pay. Then build a proposed bid with extra holiday coverage.
         </p>
-
-        {/* Input Mode Selector */}
-        <div className="inline-flex items-center p-1 bg-slate-200/70 rounded-xl mt-6">
-          <button
-            onClick={() => setActiveTab('upload')}
-            className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'upload'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Upload Workbook (.xlsx / .csv)</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('paste')}
-            className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'paste'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <ClipboardPaste className="w-3.5 h-3.5" />
-            <span>Paste Roster Text / Excel Cells</span>
-          </button>
-        </div>
       </div>
 
-      {activeTab === 'upload' ? (
-        /* Upload Box */
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-          className={`border-2 border-dashed rounded-2xl p-10 text-center transition-all duration-200 bg-white shadow-xs ${
-            isDragging
-              ? 'border-sky-500 bg-sky-50/50 scale-[1.01]'
-              : 'border-slate-300 hover:border-slate-400'
-          }`}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-            onChange={handleFileChange}
-            className="hidden"
-          />
-
-          <div className="w-16 h-16 rounded-2xl bg-sky-50 border border-sky-100 flex items-center justify-center mx-auto mb-4 text-sky-700">
-            <Upload className="w-8 h-8" />
-          </div>
-
-          <h3 className="text-lg font-semibold text-slate-900 mb-1">
-            Import Schedule Bidding Workbook
-          </h3>
-          <p className="text-sm text-slate-500 mb-6 max-w-md mx-auto">
-            Drop your schedule spreadsheet (.xlsx / .csv) here. Automatically extracts schedule tabs, line numbers, daily shifts, and bidding milestone dates.
-          </p>
-
-          <div className="flex flex-wrap items-center justify-center gap-3">
+      {/* Input card */}
+      <div className="surface-3d rounded-3xl overflow-hidden rise-in rise-in-2">
+        <div role="tablist" className="flex border-b border-slate-100 bg-slate-50/70 p-1.5 gap-1">
+          {([
+            { id: 'upload', label: 'Upload file', icon: <Upload className="w-4 h-4" /> },
+            { id: 'paste', label: 'Paste cells', icon: <ClipboardPaste className="w-4 h-4" /> }
+          ] as const).map((t) => (
             <button
-              type="button"
-              disabled={isLoading}
-              onClick={() => fileInputRef.current?.click()}
-              className="px-5 py-2.5 bg-sky-900 hover:bg-sky-950 text-white text-sm font-semibold rounded-xl shadow-xs transition-colors cursor-pointer flex items-center gap-2"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>Select File to Import</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={isLoading}
-              onClick={handleLoadSample}
-              className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold rounded-xl border border-slate-200 transition-colors cursor-pointer flex items-center gap-2"
-            >
-              <Sparkles className="w-4 h-4 text-amber-600" />
-              <span>Load 2027 Schedule Sample (All Tabs)</span>
-            </button>
-          </div>
-
-          {errorMsg && (
-            <div className="mt-6 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs sm:text-sm text-left max-w-lg mx-auto flex flex-col gap-2">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
-                <div className="flex-1 font-medium">{errorMsg}</div>
-              </div>
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-rose-200/60">
-                <button
-                  type="button"
-                  onClick={handleLoadSample}
-                  className="text-xs font-semibold text-rose-800 hover:text-rose-950 underline cursor-pointer"
-                >
-                  Test with 2027 FA Sample Dataset instead
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      ) : (
-        /* Paste Roster Text Box */
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <ClipboardPaste className="w-4 h-4 text-sky-700" />
-                <span>Paste Roster Text / Copied Excel Cells</span>
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Copy cells directly from Excel (e.g. including Shift, Break, Skills rows or standard columns) and paste below:
-              </p>
-            </div>
-            <button
+              key={t.id}
+              role="tab"
+              aria-selected={activeTab === t.id}
               onClick={() => {
-                setPastedText(
-                  `Label\tSlots\t\t1/1/2027\t1/2/2027\t1/3/2027\t1/4/2027\t1/5/2027\t1/6/2027\t1/7/2027\n\t\t\tDay 1\tDay 2\tDay 3\tDay 4\tDay 5\tDay 6\tDay 7\nM1\t1\tShift\t22:00 - 06:00\t22:00 - 06:00\t22:00 - 06:00\tOff\tOff\tOff\t22:00 - 06:00\n\t\tBreak\t(no break)\t(no break)\t(no break)\t\t\t\t(no break)\n\t\tSkills\tFA FLR\tFA FLR\tFA FLR\t\t\t\tFA FLR\nA1\t1\tShift\t06:00 - 14:00\tOff\tOff\t22:00 - 06:00\t22:00 - 06:00\t22:00 - 06:00\t22:00 - 06:00\n\t\tBreak\t(no break)\t\t\t(no break)\t(no break)\t(no break)\t(no break)\n\t\tSkills\tFA FLR\t\t\tFA FLR\tFA FLR\tFA FLR\tFA FLR`
-                );
+                setActiveTab(t.id);
+                setErrorMsg(null);
               }}
-              className="text-xs text-sky-700 hover:text-sky-900 font-semibold underline cursor-pointer"
+              className={`flex-1 flex items-center justify-center gap-2 rounded-xl py-2 text-[13px] font-bold transition-all ${
+                activeTab === t.id ? 'bg-white text-swa-blue-dark shadow-sm' : 'text-slate-500 hover:text-slate-800'
+              }`}
             >
-              Insert SWA Example
+              {t.icon}
+              {t.label}
             </button>
-          </div>
+          ))}
+        </div>
 
-          <textarea
-            value={pastedText}
-            onChange={(e) => setPastedText(e.target.value)}
-            placeholder="Paste your schedule matrix here..."
-            rows={8}
-            className="w-full p-4 font-mono text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white text-slate-800 font-tabular leading-relaxed"
-          />
-
-          <div className="flex items-center justify-between pt-2">
-            <span className="text-xs text-slate-400 font-mono">
-              {pastedText.split('\n').filter((l) => l.trim()).length} lines detected
-            </span>
-
-            <button
-              type="button"
-              disabled={isLoading || !pastedText.trim()}
-              onClick={handleProcessPastedText}
-              className="px-6 py-2.5 bg-sky-900 hover:bg-sky-950 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-xs transition-colors cursor-pointer flex items-center gap-2"
-            >
-              <span>Analyze Pasted Bid</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-
-          {errorMsg && (
-            <div className="mt-4 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs sm:text-sm text-left flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
-              <div className="flex-1 font-medium">{errorMsg}</div>
+        {activeTab === 'upload' ? (
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={handleDrop}
+            className={`drop-zone m-3 sm:m-4 rounded-2xl border-2 border-dashed p-8 sm:p-12 text-center transition-all ${
+              isDragging ? 'border-swa-blue bg-swa-blue-light scale-[1.01]' : 'border-slate-300'
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+            <div className="float-slow w-16 h-16 rounded-2xl bg-gradient-to-b from-swa-blue to-swa-blue-dark text-white flex items-center justify-center mx-auto mb-4 shadow-[var(--shadow-3)]">
+              <FileSpreadsheet className="w-8 h-8" />
             </div>
-          )}
-        </div>
-      )}
-
-      {/* Feature & Rules Quick Reference */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-8">
-        <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs">
-          <div className="flex items-center gap-2 text-slate-900 font-semibold text-sm mb-2">
-            <Layers className="w-4 h-4 text-indigo-600" />
-            <span>Multi-Row & Multi-Tab Support</span>
+            <h3 className="text-lg font-extrabold text-slate-900">
+              {isDragging ? 'Drop it here' : 'Drag your bid workbook here'}
+            </h3>
+            <p className="text-[13px] text-slate-500 mt-1 mb-6">
+              Excel (.xlsx) or CSV. Every tab and the Bidding Dates sheet are picked up automatically.
+            </p>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => fileInputRef.current?.click()}
+                className="btn-3d flex items-center justify-center gap-2 rounded-xl bg-swa-blue text-white px-5 py-3 text-[14px] font-bold"
+              >
+                <Upload className="w-4 h-4" />
+                {isLoading ? 'Reading file…' : 'Choose a file'}
+              </button>
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={handleLoadSample}
+                className="btn-3d flex items-center justify-center gap-2 rounded-xl bg-swa-yellow text-swa-blue-dark px-5 py-3 text-[14px] font-bold"
+              >
+                <Sparkles className="w-4 h-4" />
+                Try the sample
+              </button>
+            </div>
           </div>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Natively parses Floor, Associate, Senior, and Supervisor lines with full support for <span className="font-semibold text-slate-800">12-16 supervisor meetings</span>, <span className="font-semibold text-slate-800">office hours</span>, and automatic non-overlapping union hours.
-          </p>
-        </div>
-
-        <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs">
-          <div className="flex items-center gap-2 text-slate-900 font-semibold text-sm mb-2">
-            <Calendar className="w-4 h-4 text-sky-600" />
-            <span>Bidding Milestone Calendar</span>
+        ) : (
+          <div className="p-4 sm:p-6 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-[13px] text-slate-600">
+                Copy the schedule cells straight from Excel (including the Shift / Break / Skills rows) and paste them below.
+              </p>
+              <button
+                onClick={() => {
+                  setPastedText(
+                    `Label\tSlots\t\t1/1/2027\t1/2/2027\t1/3/2027\t1/4/2027\t1/5/2027\t1/6/2027\t1/7/2027\n\t\t\tDay 1\tDay 2\tDay 3\tDay 4\tDay 5\tDay 6\tDay 7\nM1\t1\tShift\t22:00 - 06:00\t22:00 - 06:00\t22:00 - 06:00\tOff\tOff\tOff\t22:00 - 06:00\n\t\tBreak\t(no break)\t(no break)\t(no break)\t\t\t\t(no break)\n\t\tSkills\tFA FLR\tFA FLR\tFA FLR\t\t\t\tFA FLR\nA1\t1\tShift\t06:00 - 14:00\tOff\tOff\t22:00 - 06:00\t22:00 - 06:00\t22:00 - 06:00\t22:00 - 06:00\n\t\tBreak\t(no break)\t\t\t(no break)\t(no break)\t(no break)\t(no break)\n\t\tSkills\tFA FLR\t\t\tFA FLR\tFA FLR\tFA FLR\tFA FLR`
+                  );
+                }}
+                className="shrink-0 text-[12px] font-semibold text-swa-blue hover:underline"
+              >
+                Paste an example
+              </button>
+            </div>
+            <textarea
+              value={pastedText}
+              onChange={(e) => setPastedText(e.target.value)}
+              placeholder="Paste your schedule here…"
+              rows={8}
+              className="field font-tabular text-[12px] leading-relaxed"
+            />
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[12px] text-slate-400">
+                {pastedText.split('\n').filter((l) => l.trim()).length} rows
+              </span>
+              <button
+                type="button"
+                disabled={isLoading || !pastedText.trim()}
+                onClick={handleProcessPastedText}
+                className="btn-3d flex items-center gap-2 rounded-xl bg-swa-blue text-white px-5 py-2.5 text-[14px] font-bold"
+              >
+                Analyze
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Auto-detects the <span className="font-semibold text-slate-800">Bidding Dates</span> tab and highlights commitment deadlines, PTO block week openings, and leveling dates.
-          </p>
-        </div>
+        )}
 
-        <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs">
-          <div className="flex items-center gap-2 text-slate-900 font-semibold text-sm mb-2">
-            <div className="w-2.5 h-2.5 rounded-full bg-emerald-500"></div>
-            <span>Midnight Shift Differentials</span>
+        {errorMsg && (
+          <div className="mx-3 sm:mx-4 mb-4 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-[13px] flex items-start gap-3">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+            <div className="flex-1">
+              <div className="font-semibold">{errorMsg}</div>
+              <button
+                type="button"
+                onClick={handleLoadSample}
+                className="mt-1 text-[12px] font-semibold text-rose-800 underline"
+              >
+                Load the sample workbook instead
+              </button>
+            </div>
           </div>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Calculated per midnight (MID) shift worked: <span className="font-semibold text-slate-800">Associate ($20)</span>, <span className="font-semibold text-slate-800">Scheduler ($40)</span>, <span className="font-semibold text-slate-800">Senior ($50)</span>, and <span className="font-semibold text-slate-800">Supervisor ($60)</span>.
-          </p>
-        </div>
+        )}
       </div>
 
-      {/* Sample Download Bar */}
-      <div className="mt-8 p-4 rounded-xl bg-slate-100/80 border border-slate-200/80 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <FileText className="w-5 h-5 text-slate-600" />
-          <div>
-            <div className="text-xs font-semibold text-slate-800">Need a sample 2027 Schedule Bidding file?</div>
-            <div className="text-xs text-slate-500">
-              Download the multi-tab <span className="font-mono text-slate-700">2027 Schedule Bidding.xlsx</span> template with all role tabs.
+      {/* How it works */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4 mt-8">
+        {[
+          {
+            icon: <Layers className="w-5 h-5" />,
+            title: '1. Upload',
+            body: 'Floor, Associate, Senior and Supervisor tabs are read together, including meetings and office hours.'
+          },
+          {
+            icon: <Calendar className="w-5 h-5" />,
+            title: '2. Compare',
+            body: 'Filter by weekends off, shift type or night pay. Star the lines you like to keep them on top.'
+          },
+          {
+            icon: <FileText className="w-5 h-5" />,
+            title: '3. Propose',
+            body: 'Pick holidays or busy days, add extra AM / PM / MID staff and export a proposed bid.'
+          }
+        ].map((c, i) => (
+          <div key={c.title} className={`surface-3d rounded-2xl p-5 rise-in rise-in-${i + 2}`}>
+            <div className="w-10 h-10 rounded-xl bg-swa-blue-light text-swa-blue flex items-center justify-center mb-3">
+              {c.icon}
             </div>
+            <div className="text-[15px] font-extrabold text-slate-900">{c.title}</div>
+            <p className="text-[13px] text-slate-600 mt-1 leading-relaxed">{c.body}</p>
           </div>
-        </div>
+        ))}
+      </div>
+
+      <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-2 text-[12px] text-slate-500">
+        <span>Need a template?</span>
         <button
           onClick={handleDownloadSampleCsv}
-          className="px-3.5 py-1.5 text-xs font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg shadow-2xs transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1.5 font-semibold text-swa-blue hover:underline"
         >
           <Download className="w-3.5 h-3.5" />
-          <span>Download Sample Workbook (.xlsx)</span>
+          Download the sample workbook (.xlsx)
         </button>
       </div>
+      <p className="mt-3 text-center text-[11px] text-slate-400">
+        Your file is read in this browser only. Nothing is uploaded and no sign-in is needed.
+      </p>
     </div>
   );
 };

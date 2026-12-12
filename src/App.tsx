@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { ScheduleDataset, DifferentialRates, FilterState, ScheduleLine } from './types/schedule';
 import { Header } from './components/Header';
 import { SheetTabBar } from './components/SheetTabBar';
@@ -11,36 +11,25 @@ import { MilestonesBanner } from './components/MilestonesBanner';
 import { FileUploader } from './components/FileUploader';
 import { Sidebar } from './components/Sidebar';
 import { ScheduleGrid } from './components/ScheduleGrid';
+import { ProposedBid } from './components/ProposedBid';
+import { DisclaimerModal, hasAcceptedDisclaimer } from './components/DisclaimerModal';
+import { Footer } from './components/Footer';
+import { BarChart3, PencilLine } from 'lucide-react';
 import { calculateLineMetrics } from './utils/shiftParser';
+import { DEFAULT_RATES, defaultFilters, getActiveFilterChips } from './utils/filters';
 
 export default function App() {
   const [dataset, setDataset] = useState<ScheduleDataset | null>(null);
 
   // Dynamic Differential Rates (Sidebar settings panel)
-  const [rates, setRates] = useState<DifferentialRates>({
-    associateRate: 20,
-    schedulerRate: 40,
-    seniorRate: 50,
-    supervisorRate: 60,
-    defaultRate: 20
-  });
+  const [rates, setRates] = useState<DifferentialRates>({ ...DEFAULT_RATES });
 
   // Bid Filtering State
-  const [filters, setFilters] = useState<FilterState>({
-    searchQuery: '',
-    roleFilter: 'ALL',
-    workGroupFilter: 'ALL',
-    shiftTypeFilter: 'ALL',
-    weekendShiftFilter: 'ALL',
-    weekendsOnly: false,
-    minFullWeekendsOff: 0,
-    minTotalDaysOff: 0,
-    minTotalHoursWorked: 0,
-    maxMIDShifts: 50,
-    requireZeroMID: false,
-    minDifferential: 0,
-    sortBy: 'lineAsc'
-  });
+  const [filters, setFilters] = useState<FilterState>(() => defaultFilters(50));
+
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [mode, setMode] = useState<'compare' | 'proposed'>('compare');
+  const [showDisclaimer, setShowDisclaimer] = useState(() => !hasAcceptedDisclaimer());
 
   // Pinned lines set
   const [pinnedLineIds, setPinnedLineIds] = useState<Set<string>>(new Set());
@@ -268,64 +257,155 @@ export default function App() {
   const handleReset = () => {
     setDataset(null);
     setPinnedLineIds(new Set());
+    setFiltersOpen(false);
+    setMode('compare');
+    setFilters(defaultFilters(50));
   };
 
+  const resetFilters = () => setFilters(defaultFilters(maxPossibleMID));
+
+  const activeChips = useMemo(
+    () => getActiveFilterChips(filters, maxPossibleMID),
+    [filters, maxPossibleMID]
+  );
+
+  // Close the filter drawer with Escape and lock page scroll while it is open
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setFiltersOpen(false);
+    document.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [filtersOpen]);
+
+  const sidebarProps = dataset
+    ? {
+        dataset,
+        rates,
+        onRatesChange: setRates,
+        filters,
+        onFiltersChange: setFilters,
+        maxPossibleWeekends,
+        maxPossibleDaysOff,
+        maxPossibleMID,
+        maxPossibleHours,
+        filteredCount: filteredLines.length,
+        totalCount: dataset.lines.length
+      }
+    : null;
+
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
+    <div className="app-shell min-h-dvh lg:h-dvh flex flex-col font-sans">
       <Header
         dataset={dataset}
         filteredLines={filteredLines}
         weekendsOnly={filters.weekendsOnly}
         onReset={handleReset}
+        onShowDisclaimer={() => setShowDisclaimer(true)}
       />
 
-      {/* Bidding Deadlines & Milestones (extracted from Bidding Dates sheet) */}
-      {dataset?.biddingMilestones && (
-        <MilestonesBanner milestones={dataset.biddingMilestones} />
-      )}
-
-      {/* Multi-Tab Workbook Switcher Bar */}
-      {dataset && (
-        <SheetTabBar
-          availableSheets={dataset.availableSheets}
-          activeSheetName={dataset.activeSheetName}
-          onSelectSheet={handleSelectSheet}
-        />
-      )}
-
-      {!dataset ? (
-        <main className="flex-1 flex items-center justify-center p-4">
+      {!dataset || !sidebarProps ? (
+        <main className="flex-1 overflow-y-auto">
           <FileUploader onDatasetLoaded={handleDatasetLoaded} rates={rates} />
+          <Footer onShowDisclaimer={() => setShowDisclaimer(true)} />
         </main>
       ) : (
-        <div className="flex-1 flex min-h-0">
-          {/* Left Control Sidebar */}
-          <Sidebar
-            dataset={dataset}
-            rates={rates}
-            onRatesChange={setRates}
-            filters={filters}
-            onFiltersChange={setFilters}
-            maxPossibleWeekends={maxPossibleWeekends}
-            maxPossibleDaysOff={maxPossibleDaysOff}
-            maxPossibleMID={maxPossibleMID}
-            maxPossibleHours={maxPossibleHours}
-            filteredCount={filteredLines.length}
-            totalCount={dataset.lines.length}
-          />
+        <>
+          {/* Bid dates (from the "Bidding Dates" sheet) and work-group tabs */}
+          <div className="shrink-0">
+            {dataset.biddingMilestones && <MilestonesBanner milestones={dataset.biddingMilestones} />}
+            <div className="px-3 sm:px-6 pt-4 flex flex-col md:flex-row md:items-center gap-3">
+              <div role="tablist" aria-label="View" className="flex p-1 rounded-2xl bg-swa-blue-dark/90 shadow-[var(--shadow-2)] shrink-0 self-start">
+                {([
+                  { id: 'compare', label: 'Compare lines', icon: <BarChart3 className="w-4 h-4" /> },
+                  { id: 'proposed', label: 'Proposed bid', icon: <PencilLine className="w-4 h-4" /> }
+                ] as const).map((m) => (
+                  <button
+                    key={m.id}
+                    role="tab"
+                    aria-selected={mode === m.id}
+                    onClick={() => setMode(m.id)}
+                    className={`flex items-center gap-2 rounded-xl px-4 py-1.5 text-[13px] font-bold transition-all ${
+                      mode === m.id ? 'bg-swa-yellow text-swa-blue-dark shadow-sm' : 'text-white/80 hover:text-white'
+                    }`}
+                  >
+                    {m.icon}
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <div className="min-w-0 flex-1">
+                <SheetTabBar
+                  availableSheets={dataset.availableSheets}
+                  activeSheetName={dataset.activeSheetName}
+                  onSelectSheet={handleSelectSheet}
+                />
+              </div>
+            </div>
+          </div>
 
-          {/* Main Content Area: Pure Schedule Matrix */}
-          <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
-            <ScheduleGrid
-              dataset={dataset}
-              lines={filteredLines}
-              filters={filters}
-              onFiltersChange={setFilters}
-              onTogglePinLine={handleTogglePin}
-            />
-          </main>
-        </div>
+          {mode === 'proposed' ? (
+            <div className="flex-1 min-h-0 flex flex-col px-3 sm:px-6 py-4 lg:overflow-y-auto">
+              <ProposedBid
+                key={`${dataset.fileName}::${dataset.activeSheetName}`}
+                dataset={dataset}
+                rates={rates}
+              />
+            </div>
+          ) : (
+
+          <div className="flex-1 min-h-0 flex gap-4 px-3 sm:px-6 py-4">
+            {/* Filters: sidebar on large screens */}
+            <aside className="hidden lg:block w-[310px] shrink-0 surface-3d rounded-2xl overflow-y-auto">
+              <Sidebar {...sidebarProps} />
+            </aside>
+
+            <main className="flex-1 min-w-0 flex flex-col">
+              <ScheduleGrid
+                dataset={dataset}
+                lines={filteredLines}
+                filters={filters}
+                onFiltersChange={setFilters}
+                onTogglePinLine={handleTogglePin}
+                activeChips={activeChips}
+                onResetFilters={resetFilters}
+                onOpenFilters={() => setFiltersOpen(true)}
+              />
+            </main>
+          </div>
+          )}
+
+          {/* Filters: slide-out drawer on phones and tablets */}
+          {filtersOpen && mode === 'compare' && (
+            <div className="lg:hidden fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Filters">
+              <div
+                className="overlay-in absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]"
+                onClick={() => setFiltersOpen(false)}
+              />
+              <div className="drawer-in absolute inset-y-0 left-0 w-[min(360px,92vw)] bg-[#f8f9fd] shadow-2xl flex flex-col">
+                <div className="h-1 shrink-0" style={{ background: 'var(--brand-stripe)' }} />
+                <div className="flex-1 overflow-y-auto">
+                  <Sidebar {...sidebarProps} onClose={() => setFiltersOpen(false)} />
+                </div>
+                <div className="shrink-0 p-3 border-t border-slate-200 bg-white">
+                  <button
+                    onClick={() => setFiltersOpen(false)}
+                    className="btn-3d w-full rounded-xl bg-swa-blue text-white py-2.5 text-[14px] font-bold"
+                  >
+                    Show {filteredLines.length} line{filteredLines.length === 1 ? '' : 's'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
       )}
+
+      {showDisclaimer && <DisclaimerModal onClose={() => setShowDisclaimer(false)} />}
     </div>
   );
 }
