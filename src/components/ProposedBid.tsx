@@ -4,10 +4,12 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { CalendarPlus, Download, RotateCcw, Minus, Plus, X, Sparkles, Users, PencilLine, Info, Eye, PartyPopper, Trash2 } from 'lucide-react';
-import { DateColumnInfo, DifferentialRates, ScheduleDataset } from '../types/schedule';
+import { CalendarPlus, Download, RotateCcw, Minus, Plus, X, Sparkles, Users, PencilLine, Info, Eye, PartyPopper, Trash2, Wand2, ListChecks } from 'lucide-react';
+import { DateColumnInfo, DifferentialRates, ScheduleDataset, ShiftType } from '../types/schedule';
 import { getShiftStyles } from '../utils/shiftParser';
 import { exportAnalyzedDataset } from '../utils/exporter';
+import { PatternBuilder } from './PatternBuilder';
+import { PATTERN_PRESETS, PatternConfig, defaultPatternConfig, generatePatternLines, makePatternShift } from '../utils/patterns';
 import {
   EMPTY_PROPOSAL,
   NEXT_SHIFT,
@@ -53,11 +55,44 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
   const holidayByDate = useMemo(() => Object.fromEntries(holidays.map((h) => [h.dateKey, h.name])), [holidays]);
   const colByKey = useMemo(() => Object.fromEntries(dateColumns.map((c) => [c.dateKey, c])), [dateColumns]);
 
-  const lines = useMemo(
-    () => buildProposedLines(dataset.lines, state, dateColumns, rates),
-    [dataset.lines, state, dateColumns, rates]
+  const role = dataset.lines[0]?.role || 'Scheduler';
+  const targetHours = useMemo(
+    () => (dataset.lines.length ? dataset.lines.reduce((a, l) => a + l.totalHoursWorked, 0) / dataset.lines.length : 0),
+    [dataset.lines]
   );
-  const baseCoverage = useMemo(() => coverageByDate(dataset.lines, dateColumns), [dataset.lines, dateColumns]);
+  const todayCoverage = useMemo(() => coverageByDate(dataset.lines, dateColumns), [dataset.lines, dateColumns]);
+  // Today's share of AM / PM / MID staff, used to split new lines the same way
+  const weights = useMemo(() => {
+    const w = { AM: 0, PM: 0, MID: 0 };
+    Object.values(todayCoverage).forEach((c) => {
+      w.AM += c.AM;
+      w.PM += c.PM;
+      w.MID += c.MID;
+    });
+    return w;
+  }, [todayCoverage]);
+
+  const patternOn = !!state.usePattern && !!state.pattern;
+  const patternLines = useMemo(
+    () =>
+      patternOn && state.pattern
+        ? generatePatternLines(state.pattern, dateColumns, role, dataset.lines[0]?.workGroup, rates, targetHours)
+        : null,
+    [patternOn, state.pattern, dateColumns, role, dataset.lines, rates, targetHours]
+  );
+  const baseLines = patternLines ?? dataset.lines;
+  const cellFactory = patternOn && state.pattern ? (t: ShiftType) => makePatternShift(t, state.pattern as PatternConfig) : undefined;
+
+  const lines = useMemo(
+    () => buildProposedLines(baseLines, state, dateColumns, rates, cellFactory),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [baseLines, state, dateColumns, rates]
+  );
+  const baseCoverage = todayCoverage;
+  const patternBaseCoverage = useMemo(
+    () => (patternLines ? coverageByDate(patternLines, dateColumns) : todayCoverage),
+    [patternLines, dateColumns, todayCoverage]
+  );
   const newCoverage = useMemo(() => coverageByDate(lines, dateColumns), [lines, dateColumns]);
 
   const selectedDays = Object.keys(state.surges)
@@ -141,7 +176,22 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
   }, [dateColumns]);
 
   const originalTypeOf = (lineId: string, dateKey: string) =>
-    dataset.lines.find((l) => l.id === lineId)?.shiftsByDate[dateKey]?.type ?? 'OFF';
+    baseLines.find((l) => l.id === lineId)?.shiftsByDate[dateKey]?.type ?? 'OFF';
+
+  const startPattern = () =>
+    setState((s) => {
+      const preset = PATTERN_PRESETS[1]; // 4 × 10s as a friendly starting point
+      return { ...s, usePattern: true, pattern: s.pattern ?? defaultPatternConfig(preset, role, dataset.lines.length, weights) };
+    });
+
+  // Pattern changes rebuild every line, so edits on the old pattern lines no longer line up
+  const changePattern = (cfg: PatternConfig) =>
+    setState((s) => {
+      const edits = Object.fromEntries(Object.entries(s.edits).filter(([id]) => !id.startsWith('pattern-')));
+      return { ...s, pattern: cfg, edits };
+    });
+
+  const step = (n: number) => (patternOn ? n + 1 : n);
 
   const visibleLines = onlyChanged
     ? lines.filter((l) => l.proposedKind !== 'existing' || l.editedDates.size > 0)
@@ -185,11 +235,44 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
         </div>
       </div>
 
+      {/* Start from */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 shrink-0" role="radiogroup" aria-label="Start from">
+        <StartCard
+          active={!patternOn}
+          icon={<ListChecks className="w-5 h-5" />}
+          title="Adjust today's lines"
+          body="Keep the current bid and add holiday staff or tweak shifts."
+          onClick={() => setState((s) => ({ ...s, usePattern: false }))}
+        />
+        <StartCard
+          active={patternOn}
+          icon={<Wand2 className="w-5 h-5" />}
+          title="Design a new pattern"
+          body="Try 10 or 12 hour shifts, 4 on / 4 off, rotating or fixed shifts — with the same hours."
+          onClick={startPattern}
+        />
+      </div>
+
+      {patternOn && state.pattern && patternLines && (
+        <PatternBuilder
+          config={state.pattern}
+          onChange={changePattern}
+          role={role}
+          dateColumns={dateColumns}
+          todayLines={dataset.lines}
+          newLines={patternLines}
+          todayCoverage={todayCoverage}
+          newCoverage={patternBaseCoverage}
+          targetHours={targetHours}
+          weights={weights}
+        />
+      )}
+
       {/* Step 1 + 2 */}
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-4 shrink-0">
         {/* Pick days */}
         <div className="surface-3d rounded-2xl p-4 sm:p-5">
-          <StepTitle n={1} icon={<CalendarPlus className="w-4 h-4" />} title="Pick the days that need more staff" />
+          <StepTitle n={step(1)} icon={<CalendarPlus className="w-4 h-4" />} title="Pick the days that need more staff" />
 
           <div className="mt-3 flex flex-col md:flex-row md:items-center gap-3">
             <span className="text-[12px] font-semibold text-slate-600">Each day I pick gets</span>
@@ -259,7 +342,7 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
 
         {/* Selected days */}
         <div className="surface-3d rounded-2xl p-4 sm:p-5 flex flex-col xl:max-h-[640px]">
-          <StepTitle n={2} icon={<Users className="w-4 h-4" />} title="Fine-tune extra staff" />
+          <StepTitle n={step(2)} icon={<Users className="w-4 h-4" />} title="Fine-tune extra staff" />
           {selectedDays.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center py-10">
               <Sparkles className="w-8 h-8 text-swa-yellow mb-2" />
@@ -316,7 +399,7 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
       {/* Step 3: lines */}
       <div className="surface-3d rounded-2xl flex flex-col overflow-hidden shrink-0 lg:min-h-[480px]">
         <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
-          <StepTitle n={3} icon={<PencilLine className="w-4 h-4" />} title="Review & edit lines" />
+          <StepTitle n={step(3)} icon={<PencilLine className="w-4 h-4" />} title="Review & edit lines" />
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <button
               onClick={() => setOnlyChanged((v) => !v)}
@@ -389,6 +472,26 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
                   })}
                 </tr>
               ))}
+              <tr>
+                <th className="sticky left-0 z-40 bg-white border-b border-r border-slate-200 px-3 py-1 text-left text-[11px] font-bold text-slate-600 sticky-edge" style={{ width: ID_COL, minWidth: ID_COL }}>
+                  Staff hours
+                </th>
+                {dateColumns.map((col) => {
+                  const before = dutyHoursOn(dataset.lines, col.dateKey);
+                  const after = dutyHoursOn(lines, col.dateKey);
+                  const diff = Math.round(after - before);
+                  return (
+                    <th key={col.dateKey} className="bg-white border-b border-r border-slate-200 px-1 py-1 text-center font-tabular text-[11px]">
+                      <span className="font-bold text-slate-800">{Math.round(after)}</span>
+                      {diff !== 0 && (
+                        <span className={`ml-1 text-[10px] font-bold ${diff > 0 ? 'text-emerald-600' : 'text-swa-red'}`}>
+                          {diff > 0 ? `+${diff}` : diff}
+                        </span>
+                      )}
+                    </th>
+                  );
+                })}
+              </tr>
             </thead>
             <tbody>
               {visibleLines.length === 0 && (
@@ -415,7 +518,7 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
                             ) : (
                               line.role
                             )}
-                            <span className="text-slate-400"> · {line.totalDaysOff} off · {line.fullWeekendsOff} wknds</span>
+                            <span className="text-slate-400"> · {line.totalHoursWorked}h · {line.totalDaysOff} off · {line.fullWeekendsOff} wknds</span>
                           </div>
                         </div>
                         {line.proposedKind === 'blank' && (
@@ -580,3 +683,38 @@ const MonthCalendar: React.FC<{
     </div>
   );
 };
+
+function dutyHoursOn(lines: { shiftsByDate: Record<string, { type: string; durationHours?: number }>; slots?: number }[], dateKey: string) {
+  return lines.reduce((acc, l) => {
+    const sh = l.shiftsByDate[dateKey];
+    return sh && sh.type !== 'OFF' ? acc + (sh.durationHours || 8) * (l.slots && l.slots > 0 ? l.slots : 1) : acc;
+  }, 0);
+}
+
+const StartCard: React.FC<{ active: boolean; icon: React.ReactNode; title: string; body: string; onClick: () => void }> = ({
+  active,
+  icon,
+  title,
+  body,
+  onClick
+}) => (
+  <button
+    role="radio"
+    aria-checked={active}
+    onClick={onClick}
+    className={`text-left rounded-2xl border-2 p-4 flex items-start gap-3 transition-all ${
+      active ? 'border-swa-blue bg-white shadow-[var(--shadow-2)]' : 'border-transparent bg-white/60 hover:bg-white hover:border-slate-200'
+    }`}
+  >
+    <span className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${active ? 'bg-swa-blue text-white' : 'bg-slate-100 text-slate-500'}`}>
+      {icon}
+    </span>
+    <span className="flex-1">
+      <span className="flex items-center gap-2 text-[14px] font-extrabold text-slate-900">
+        {title}
+        {active && <span className="text-[10px] font-bold uppercase tracking-wider text-swa-blue">Selected</span>}
+      </span>
+      <span className="block text-[12px] text-slate-500 mt-0.5">{body}</span>
+    </span>
+  </button>
+);
