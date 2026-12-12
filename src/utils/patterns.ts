@@ -405,6 +405,8 @@ export function generatePatternLines(
 
     rows.forEach((row, ri) => {
       const g = plans[ri].g;
+      // A split rotation is a fixed rule (e.g. 2 off before nights, 4 off after), so leave it as built
+      if (g.split) return;
       const worked = row.filter((t) => t !== 'OFF').length;
       let diff = Math.round((targetHours - worked * g.shiftHours) / g.shiftHours);
       const picked: number[] = [];

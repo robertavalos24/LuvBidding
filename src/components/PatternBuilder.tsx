@@ -249,7 +249,11 @@ const GroupCard: React.FC<{
   const rotates = daysOffRotate(g);
 
   const setHours = (h: number) => {
-    const shifts = defaultShiftDefs(h, role);
+    const defs = defaultShiftDefs(h, role);
+    // The split rotation always uses all three shift types
+    const shifts = g.split
+      ? (Object.fromEntries(SHIFT_TYPES.map((t) => [t, { ...defs[t], enabled: true }])) as PatternGroup['shifts'])
+      : defs;
     const next: PatternGroup = {
       ...g,
       shiftHours: h,
@@ -297,7 +301,12 @@ const GroupCard: React.FC<{
   const allOn = (shifts: PatternGroup['shifts']) =>
     Object.fromEntries(SHIFT_TYPES.map((t) => [t, { ...shifts[t], enabled: true }])) as PatternGroup['shifts'];
   const useSplit = (on: boolean) =>
-    onChange(on ? { ...g, split: g.split ?? { ...DEFAULT_SPLIT }, shifts: allOn(g.shifts) } : { ...g, split: undefined });
+    onChange(
+      on
+        ? // AM/PM/nights coverage lines up cleanly on 8-hour shifts, so start there
+          { ...g, split: g.split ?? { ...DEFAULT_SPLIT }, shifts: allOn(g.split ? g.shifts : defaultShiftDefs(8, role)), shiftHours: g.split ? g.shiftHours : 8 }
+        : { ...g, split: undefined }
+    );
 
   // One cycle preview: shift type per day
   const preview: ShiftTypeOrOff[] = split
@@ -423,7 +432,11 @@ const GroupCard: React.FC<{
                   Days off land on the same weekdays
                 </span>
               )}
-              {matchHours && adjust !== 0 && (
+              {split ? (
+                <span className="text-slate-500">
+                  {(wk * weeks).toFixed(0)} h per line vs. {(targetWeekly * weeks).toFixed(0)} h today · split rotation is kept exactly as set
+                </span>
+              ) : matchHours && adjust !== 0 && (
                 <span className="text-slate-500">
                   ~{Math.abs(adjust)} shift{Math.abs(adjust) === 1 ? '' : 's'} {adjust > 0 ? 'dropped' : 'added'} per line to match hours
                 </span>
@@ -519,6 +532,7 @@ const GroupCard: React.FC<{
                   ...g,
                   shiftHours: p.shiftHours,
                   blocks: p.blocks.map((b) => ({ ...b })),
+                  split: undefined,
                   shifts: p.shiftHours === g.shiftHours ? g.shifts : defaultShiftDefs(p.shiftHours, role)
                 };
                 onChange({ ...next, mix: proportionalMix(g.lineCount, enabledTypes(next), weights) });
