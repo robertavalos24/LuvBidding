@@ -1,5 +1,8 @@
 {
   "name": "LUV BIDDER",
   "description": "Schedule line bidding assistant: compare bid lines by weekends off, AM / PM / MID mix and night differential pay, and build a proposed bid with extra holiday staffing.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
