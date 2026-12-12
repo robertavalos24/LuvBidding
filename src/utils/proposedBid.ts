@@ -9,6 +9,7 @@
 
 import { DateColumnInfo, DifferentialRates, ScheduleLine, ShiftDetail, ShiftType } from '../types/schedule';
 import { calculateLineMetrics, parseShift } from './shiftParser';
+import { normalizePattern, type PatternConfig } from './patterns';
 
 export type WorkShift = Exclude<ShiftType, 'OFF'>;
 export const WORK_SHIFTS: WorkShift[] = ['AM', 'PM', 'MID'];
@@ -26,6 +27,9 @@ export interface ProposedState {
   edits: Record<string, Record<string, ShiftType>>;
   /** Number of blank lines added by hand. */
   blankLines: number;
+  /** A brand-new pattern (e.g. 4×10s, 3×12s) that replaces today's lines. */
+  pattern?: PatternConfig;
+  usePattern?: boolean;
 }
 
 export const EMPTY_PROPOSAL: ProposedState = { surges: {}, edits: {}, blankLines: 0 };
@@ -44,7 +48,9 @@ export function loadProposal(fileName: string, sheet: string): ProposedState {
     return {
       surges: parsed.surges ?? {},
       edits: parsed.edits ?? {},
-      blankLines: Number(parsed.blankLines) || 0
+      blankLines: Number(parsed.blankLines) || 0,
+      pattern: normalizePattern(parsed.pattern),
+      usePattern: !!parsed.usePattern && !!normalizePattern(parsed.pattern)
     };
   } catch {
     return EMPTY_PROPOSAL;
@@ -53,7 +59,8 @@ export function loadProposal(fileName: string, sheet: string): ProposedState {
 
 export function saveProposal(fileName: string, sheet: string, state: ProposedState) {
   try {
-    const empty = !Object.keys(state.surges).length && !Object.keys(state.edits).length && !state.blankLines;
+    const empty =
+      !Object.keys(state.surges).length && !Object.keys(state.edits).length && !state.blankLines && !state.pattern;
     if (empty) localStorage.removeItem(storageKey(fileName, sheet));
     else localStorage.setItem(storageKey(fileName, sheet), JSON.stringify(state));
   } catch {
@@ -174,7 +181,9 @@ export function buildProposedLines(
   baseLines: ScheduleLine[],
   state: ProposedState,
   dateColumns: DateColumnInfo[],
-  rates: DifferentialRates
+  rates: DifferentialRates,
+  /** How a cell is filled when a shift is added or edited (pattern lines use their own times). */
+  cellFactory: (type: ShiftType, role: string, lineId: string) => ShiftDetail = makeShift
 ): ProposedLine[] {
   const role = baseLines[0]?.role || 'Scheduler';
   const workGroup = baseLines[0]?.workGroup;
@@ -186,7 +195,7 @@ export function buildProposedLines(
     const edits = state.edits[line.id] || {};
     const shiftsByDate = { ...line.shiftsByDate };
     Object.entries(edits).forEach(([d, t]) => {
-      shiftsByDate[d] = makeShift(t, line.role);
+      shiftsByDate[d] = cellFactory(t, line.role, line.id);
     });
     return {
       ...line,
@@ -203,7 +212,7 @@ export function buildProposedLines(
   surgeLineTemplates(state.surges).forEach((t) => {
     const shiftsByDate: Record<string, ShiftDetail> = {};
     dateColumns.forEach((c) => {
-      shiftsByDate[c.dateKey] = makeShift(t.shifts[c.dateKey] || 'OFF', role);
+      shiftsByDate[c.dateKey] = cellFactory(t.shifts[c.dateKey] || 'OFF', role, t.id);
     });
     out.push(
       finish({ id: t.id, lineIndex: idx++, lineNumber: t.label, role, workGroup, slots: 1, shiftsByDate }, 'surge')
@@ -212,7 +221,7 @@ export function buildProposedLines(
 
   for (let i = 1; i <= state.blankLines; i++) {
     const shiftsByDate: Record<string, ShiftDetail> = {};
-    dateColumns.forEach((c) => (shiftsByDate[c.dateKey] = makeShift('OFF', role)));
+    dateColumns.forEach((c) => (shiftsByDate[c.dateKey] = cellFactory('OFF', role, `proposed-blank-${i}`)));
     out.push(
       finish(
         { id: `proposed-blank-${i}`, lineIndex: idx++, lineNumber: `New line ${i}`, role, workGroup, slots: 1, shiftsByDate },
