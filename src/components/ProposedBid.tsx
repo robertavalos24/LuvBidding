@@ -9,7 +9,7 @@ import { DateColumnInfo, DifferentialRates, ScheduleDataset, ShiftType } from '.
 import { getShiftStyles } from '../utils/shiftParser';
 import { exportAnalyzedDataset } from '../utils/exporter';
 import { PatternBuilder } from './PatternBuilder';
-import { PATTERN_PRESETS, PatternConfig, defaultPatternConfig, generatePatternLines, makePatternShift } from '../utils/patterns';
+import { PatternConfig, defaultPatternConfig, generatePatternLines, groupForLine, makePatternShift } from '../utils/patterns';
 import {
   EMPTY_PROPOSAL,
   NEXT_SHIFT,
@@ -81,7 +81,10 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
     [patternOn, state.pattern, dateColumns, role, dataset.lines, rates, targetHours]
   );
   const baseLines = patternLines ?? dataset.lines;
-  const cellFactory = patternOn && state.pattern ? (t: ShiftType) => makePatternShift(t, state.pattern as PatternConfig) : undefined;
+  const cellFactory =
+    patternOn && state.pattern
+      ? (t: ShiftType, _role: string, lineId: string) => makePatternShift(t, groupForLine(state.pattern as PatternConfig, lineId))
+      : undefined;
 
   const lines = useMemo(
     () => buildProposedLines(baseLines, state, dateColumns, rates, cellFactory),
@@ -180,8 +183,8 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
 
   const startPattern = () =>
     setState((s) => {
-      const preset = PATTERN_PRESETS[1]; // 4 × 10s as a friendly starting point
-      return { ...s, usePattern: true, pattern: s.pattern ?? defaultPatternConfig(preset, role, dataset.lines.length, weights) };
+      const targetWeekly = targetHours / (dateColumns.length / 7 || 1);
+      return { ...s, usePattern: true, pattern: s.pattern ?? defaultPatternConfig(role, dataset.lines.length, weights, targetWeekly) };
     });
 
   // Pattern changes rebuild every line, so edits on the old pattern lines no longer line up
@@ -248,7 +251,7 @@ export const ProposedBid: React.FC<ProposedBidProps> = ({ dataset, rates }) => {
           active={patternOn}
           icon={<Wand2 className="w-5 h-5" />}
           title="Design a new pattern"
-          body="Try 10 or 12 hour shifts, 4 on / 4 off, rotating or fixed shifts — with the same hours."
+          body="10 or 12 hour lines with 4, 5 or 6 days off in a row. Days off rotate and hours stay the same."
           onClick={startPattern}
         />
       </div>

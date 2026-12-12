@@ -1,21 +1,23 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
-import React, { useMemo } from 'react';
-import { Repeat, Clock, Plus, Minus, X, Scale, Users, Sunrise, Sun, Moon, Wand2 } from 'lucide-react';
+import React from 'react';
+import { Plus, Minus, X, Scale, Sunrise, Sun, Moon, Wand2, RotateCw, CalendarCheck2, ChevronDown, Layers } from 'lucide-react';
 import { DateColumnInfo, ScheduleLine } from '../types/schedule';
 import {
   PATTERN_PRESETS,
   PatternConfig,
+  PatternGroup,
   Rotation,
+  SHIFT_TYPES,
   WorkShift,
   cycleLength,
+  daysOffRotate,
   defaultShiftDefs,
   enabledTypes,
   endTime,
+  makeGroup,
+  nextGroupId,
   proportionalMix,
+  suggestedWorkDays,
+  totalLines,
   weeklyHours
 } from '../utils/patterns';
 import { DayCoverage } from '../utils/proposedBid';
@@ -34,17 +36,18 @@ interface PatternBuilderProps {
 }
 
 const TYPE_META: Record<WorkShift, { label: string; icon: React.ReactNode; tint: string }> = {
-  AM: { label: 'AM / Day', icon: <Sunrise className="w-4 h-4 text-amber-600" />, tint: 'text-amber-700' },
-  PM: { label: 'PM / Swing', icon: <Sun className="w-4 h-4 text-orange-600" />, tint: 'text-orange-700' },
-  MID: { label: 'MID / Night', icon: <Moon className="w-4 h-4 text-indigo-600" />, tint: 'text-indigo-700' }
+  AM: { label: 'Day / AM', icon: <Sunrise className="w-4 h-4 text-amber-600" />, tint: 'text-amber-700' },
+  PM: { label: 'Swing / PM', icon: <Sun className="w-4 h-4 text-orange-600" />, tint: 'text-orange-700' },
+  MID: { label: 'Night / MID', icon: <Moon className="w-4 h-4 text-indigo-600" />, tint: 'text-indigo-700' }
 };
 
 const ROTATIONS: { id: Rotation; label: string; hint: string }[] = [
-  { id: 'fixed', label: 'Same shift', hint: 'Each line keeps one shift type' },
-  { id: 'block', label: 'Rotate every block', hint: 'Switch shift after each stretch of work days' },
-  { id: 'twoBlocks', label: 'Every 2 blocks', hint: 'Switch shift after two work stretches' },
-  { id: 'cycle', label: 'Every full cycle', hint: 'Switch shift once the whole pattern repeats' }
+  { id: 'fixed', label: 'Keep the same shift', hint: 'Each line always works one shift type' },
+  { id: 'block', label: 'Rotate each stretch', hint: 'Next shift type after every days-off break' },
+  { id: 'twoBlocks', label: 'Rotate every 2 stretches', hint: 'Next shift type after two breaks' }
 ];
+
+const GROUP_COLORS = ['bg-swa-blue', 'bg-swa-red', 'bg-amber-500', 'bg-emerald-600', 'bg-indigo-600', 'bg-slate-600'];
 
 const range = (nums: number[]) => (nums.length ? `${Math.min(...nums)}–${Math.max(...nums)}` : '–');
 const avg = (nums: number[]) => (nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : 0);
@@ -62,350 +65,393 @@ export const PatternBuilder: React.FC<PatternBuilderProps> = ({
   weights
 }) => {
   const weeks = dateColumns.length / 7 || 1;
-  const todayWeekly = targetHours / weeks;
-  const types = enabledTypes(config);
-  const L = cycleLength(config.blocks);
-  const patternWeekly = weeklyHours(config);
-  const shiftsToAdjust = Math.round((patternWeekly * weeks - targetHours) / config.shiftHours);
+  const targetWeekly = targetHours / weeks;
+  const lines = totalLines(config);
 
-  const closestPresetId = useMemo(() => {
-    let best = PATTERN_PRESETS[0].id;
-    let bestDiff = Infinity;
-    PATTERN_PRESETS.forEach((p) => {
-      const diff = Math.abs(weeklyHours(p) - todayWeekly);
-      if (diff < bestDiff) (bestDiff = diff), (best = p.id);
-    });
-    return best;
-  }, [todayWeekly]);
+  const updateGroup = (id: string, next: PatternGroup) =>
+    onChange({ ...config, groups: config.groups.map((g) => (g.id === id ? next : g)) });
 
-  const set = (patch: Partial<PatternConfig>) => onChange({ ...config, ...patch });
-
-  const applyPreset = (id: string) => {
-    const p = PATTERN_PRESETS.find((x) => x.id === id);
-    if (!p) return;
-    const shifts = p.shiftHours === config.shiftHours ? config.shifts : defaultShiftDefs(p.shiftHours, role);
-    const next: PatternConfig = { ...config, presetId: p.id, shiftHours: p.shiftHours, blocks: p.blocks.map((b) => ({ ...b })), shifts };
-    next.mix = proportionalMix(next.lineCount, enabledTypes(next), weights);
-    onChange(next);
+  const addGroup = () => {
+    const last = config.groups[config.groups.length - 1];
+    // Split lines off the biggest group so the total stays the same
+    const biggest = [...config.groups].sort((a, b) => b.lineCount - a.lineCount)[0];
+    const take = Math.max(1, Math.floor(biggest.lineCount / 2));
+    const hours = last.shiftHours === 12 ? 10 : 12;
+    const fresh = makeGroup(nextGroupId(config), hours, 5, take, role, weights, targetWeekly);
+    const groups = config.groups.map((g) => (g.id === biggest.id ? resizeGroup(g, g.lineCount - take, weights) : g));
+    onChange({ ...config, groups: [...groups.filter((g) => g.lineCount > 0), fresh] });
   };
 
-  const setShiftHours = (h: number) => {
-    const next: PatternConfig = { ...config, presetId: 'custom', shiftHours: h, shifts: defaultShiftDefs(h, role) };
-    next.mix = proportionalMix(next.lineCount, enabledTypes(next), weights);
-    onChange(next);
+  const removeGroup = (id: string) => {
+    const gone = config.groups.find((g) => g.id === id);
+    const rest = config.groups.filter((g) => g.id !== id);
+    if (!gone || !rest.length) return;
+    rest[0] = resizeGroup(rest[0], rest[0].lineCount + gone.lineCount, weights);
+    onChange({ ...config, groups: rest });
   };
 
-  const setBlock = (i: number, patch: Partial<{ on: number; off: number }>) =>
-    set({
-      presetId: 'custom',
-      blocks: config.blocks.map((b, bi) => (bi === i ? { on: Math.max(1, Math.min(14, patch.on ?? b.on)), off: Math.max(0, Math.min(14, patch.off ?? b.off)) } : b))
-    });
-
-  const toggleType = (t: WorkShift) => {
-    const enabled = !config.shifts[t].enabled;
-    if (!enabled && types.length === 1) return; // keep at least one shift type
-    const next: PatternConfig = { ...config, shifts: { ...config.shifts, [t]: { ...config.shifts[t], enabled } } };
-    next.mix = proportionalMix(next.lineCount, enabledTypes(next), weights);
-    onChange(next);
-  };
-
-  const setLineCount = (n: number) => {
-    const lineCount = Math.max(1, Math.min(200, n));
-    const mixTotal = types.reduce((a, t) => a + config.mix[t], 0);
-    onChange({ ...config, lineCount, mix: proportionalMix(lineCount, types, mixTotal ? config.mix : weights) });
-  };
-
-  const setMix = (t: WorkShift, v: number) => {
-    const mix = { ...config.mix, [t]: Math.max(0, v) };
-    const lineCount = types.reduce((a, x) => a + mix[x], 0) || 1;
-    onChange({ ...config, mix, lineCount });
-  };
-
-  // Summary numbers
   const hoursToday = todayLines.map((l) => l.totalHoursWorked);
   const hoursNew = newLines.map((l) => l.totalHoursWorked);
-  const covRange = (cov: Record<string, DayCoverage>, t: WorkShift) =>
-    range(dateColumns.map((c) => cov[c.dateKey]?.[t] ?? 0));
-  const dutyHours = (lines: ScheduleLine[]) => lines.reduce((a, l) => a + l.totalHoursWorked * (l.slots || 1), 0);
-
-  // First line's first two cycles, as a preview strip
-  const preview: boolean[] = [];
-  config.blocks.forEach((b) => {
-    for (let i = 0; i < b.on; i++) preview.push(true);
-    for (let i = 0; i < b.off; i++) preview.push(false);
-  });
+  const covRange = (cov: Record<string, DayCoverage>, t: WorkShift) => range(dateColumns.map((c) => cov[c.dateKey]?.[t] ?? 0));
+  const dutyHours = (ls: ScheduleLine[]) => ls.reduce((a, l) => a + l.totalHoursWorked * (l.slots || 1), 0);
 
   return (
     <div className="surface-3d rounded-2xl p-4 sm:p-5 space-y-5">
-      <div className="flex flex-col md:flex-row md:items-end gap-2 justify-between">
-        <div>
-          <h3 className="text-[15px] font-extrabold text-slate-900 flex items-center gap-2">
-            <Wand2 className="w-4.5 h-4.5 text-swa-blue" />
-            Design a new way of bidding
-          </h3>
-          <p className="text-[13px] text-slate-600 mt-0.5">
-            Today: <b>{todayLines.length} lines</b> averaging <b>{Math.round(targetHours)} h</b> each (about{' '}
-            <b>{todayWeekly.toFixed(1)} h/week</b>). Pick a pattern and the new lines are built and staggered for you.
-          </p>
-        </div>
-      </div>
-
-      {/* Presets */}
       <div>
-        <Label>1 · Pick a pattern</Label>
-        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2">
-          {PATTERN_PRESETS.map((p) => {
-            const active = config.presetId === p.id;
-            const wk = weeklyHours(p);
-            return (
-              <button
-                key={p.id}
-                onClick={() => applyPreset(p.id)}
-                aria-pressed={active}
-                className={`relative text-left rounded-xl border p-2.5 transition-all ${
-                  active ? 'bg-swa-blue text-white border-swa-blue shadow-[0_8px_18px_-10px_rgb(48_76_178/0.9)]' : 'bg-white border-slate-200 hover:border-swa-blue/40'
-                }`}
-              >
-                {p.id === closestPresetId && (
-                  <span className="absolute -top-2 right-2 rounded-full bg-swa-yellow text-swa-blue-dark text-[9px] font-extrabold px-1.5 py-0.5">
-                    CLOSEST
-                  </span>
-                )}
-                <div className="text-[13px] font-extrabold leading-tight">{p.name}</div>
-                <div className={`text-[11px] ${active ? 'text-white/80' : 'text-slate-500'}`}>{p.blurb}</div>
-                <div className={`mt-1 text-[11px] font-bold font-tabular ${active ? 'text-swa-yellow' : 'text-swa-blue'}`}>{wk.toFixed(1)} h/wk</div>
-              </button>
-            );
-          })}
-          <div
-            className={`text-left rounded-xl border p-2.5 ${config.presetId === 'custom' ? 'bg-swa-blue text-white border-swa-blue' : 'bg-slate-50 border-dashed border-slate-300 text-slate-600'}`}
-          >
-            <div className="text-[13px] font-extrabold leading-tight">Custom</div>
-            <div className={`text-[11px] ${config.presetId === 'custom' ? 'text-white/80' : 'text-slate-500'}`}>Edit below</div>
-            <div className={`mt-1 text-[11px] font-bold font-tabular ${config.presetId === 'custom' ? 'text-swa-yellow' : 'text-slate-500'}`}>
-              {config.presetId === 'custom' ? `${patternWeekly.toFixed(1)} h/wk` : '—'}
-            </div>
-          </div>
-        </div>
+        <h3 className="text-[15px] font-extrabold text-slate-900 flex items-center gap-2">
+          <Wand2 className="w-4.5 h-4.5 text-swa-blue" />
+          Design a new way of bidding
+        </h3>
+        <p className="text-[13px] text-slate-600 mt-0.5">
+          Today: <b>{todayLines.length} lines</b> averaging <b>{Math.round(targetHours)} h</b> each (about{' '}
+          <b>{targetWeekly.toFixed(1)} h/week</b>). Every line keeps one shift length, works a stretch, then gets a block of
+          days off that rotates through the week.
+        </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Shift length + cycle */}
-        <div className="control-group space-y-3">
-          <Label icon={<Clock className="w-3.5 h-3.5" />}>2 · Shift length & days off</Label>
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[12px] font-semibold text-slate-600 w-20">Shift length</span>
-            <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200">
-              {[8, 10, 12].map((h) => (
-                <button
-                  key={h}
-                  onClick={() => setShiftHours(h)}
-                  aria-pressed={config.shiftHours === h}
-                  className={`rounded-lg px-3 py-1 text-[12px] font-bold ${config.shiftHours === h ? 'bg-white text-swa-blue-dark shadow-sm' : 'text-slate-600'}`}
-                >
-                  {h} hours
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            {config.blocks.map((b, i) => (
-              <div key={i} className="flex items-center gap-2 flex-wrap">
-                <span className="text-[12px] font-semibold text-slate-600 w-20">{config.blocks.length > 1 ? `Stretch ${i + 1}` : 'Repeat'}</span>
-                <MiniStepper label="work" value={b.on} onChange={(v) => setBlock(i, { on: v })} />
-                <MiniStepper label="off" value={b.off} onChange={(v) => setBlock(i, { off: v })} />
-                {config.blocks.length > 1 && (
-                  <button
-                    onClick={() => set({ presetId: 'custom', blocks: config.blocks.filter((_, bi) => bi !== i) })}
-                    className="p-1 rounded-md text-slate-400 hover:text-swa-red"
-                    aria-label="Remove stretch"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            ))}
-            {config.blocks.length < 4 && (
-              <button
-                onClick={() => set({ presetId: 'custom', blocks: [...config.blocks, { on: 2, off: 2 }] })}
-                className="text-[12px] font-semibold text-swa-blue hover:underline"
-              >
-                + Add another stretch (for patterns like 2-2-3)
-              </button>
-            )}
-          </div>
-
-          <div>
-            <div className="text-[11px] text-slate-500 mb-1">
-              One cycle = {L} days · {patternWeekly.toFixed(1)} h/week on average
-            </div>
-            <div className="flex flex-wrap gap-0.5">
-              {preview.map((w, i) => (
-                <span
-                  key={i}
-                  className={`w-5 h-5 rounded text-[9px] font-bold flex items-center justify-center ${w ? 'bg-swa-blue text-white' : 'bg-emerald-50 text-emerald-700 border border-emerald-100'}`}
-                  title={`Day ${i + 1}: ${w ? 'work' : 'off'}`}
-                >
-                  {w ? 'W' : '·'}
-                </span>
-              ))}
-            </div>
-          </div>
+      {/* Groups */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
+            <Layers className="w-3.5 h-3.5" />
+            Line groups · {lines} lines
+            {lines !== todayLines.length && <span className="normal-case tracking-normal text-swa-red font-semibold">(today {todayLines.length})</span>}
+          </span>
+          {config.groups.length < 6 && (
+            <button
+              onClick={addGroup}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-bold text-swa-blue hover:bg-swa-blue-light"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add a group
+            </button>
+          )}
         </div>
 
-        {/* Shift types + rotation */}
-        <div className="control-group space-y-3">
-          <Label icon={<Repeat className="w-3.5 h-3.5" />}>3 · Shift types & rotation</Label>
-          <div className="space-y-1.5">
-            {(['AM', 'PM', 'MID'] as WorkShift[]).map((t) => {
-              const def = config.shifts[t];
-              return (
-                <div key={t} className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 ${def.enabled ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100 opacity-70'}`}>
-                  <input
-                    type="checkbox"
-                    checked={def.enabled}
-                    onChange={() => toggleType(t)}
-                    className="w-4 h-4 accent-[#304CB2] cursor-pointer"
-                    aria-label={`Use ${TYPE_META[t].label}`}
-                  />
-                  {TYPE_META[t].icon}
-                  <span className={`text-[12px] font-bold w-24 ${TYPE_META[t].tint}`}>{TYPE_META[t].label}</span>
-                  <input
-                    type="time"
-                    value={def.start}
-                    disabled={!def.enabled}
-                    onChange={(e) => set({ shifts: { ...config.shifts, [t]: { ...def, start: e.target.value || def.start } } })}
-                    className="rounded-md border border-slate-200 px-1.5 py-0.5 text-[12px] font-tabular disabled:bg-transparent"
-                    aria-label={`${TYPE_META[t].label} start time`}
-                  />
-                  <span className="text-[12px] text-slate-500 font-tabular">→ {endTime(def.start, config.shiftHours)}</span>
-                </div>
-              );
-            })}
-          </div>
-
-          <div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {ROTATIONS.map((r) => (
-                <button
-                  key={r.id}
-                  onClick={() => set({ rotation: r.id })}
-                  aria-pressed={config.rotation === r.id}
-                  disabled={r.id !== 'fixed' && types.length < 2}
-                  title={r.hint}
-                  className={`text-left rounded-xl border px-2.5 py-1.5 transition-colors disabled:opacity-40 ${
-                    config.rotation === r.id ? 'bg-swa-blue-light border-swa-blue/50 text-swa-blue-dark' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="text-[12px] font-bold">{r.label}</div>
-                  <div className="text-[10px] text-slate-500 leading-tight">{r.hint}</div>
-                </button>
-              ))}
-            </div>
-            {config.rotation !== 'fixed' && (
-              <p className="mt-1.5 text-[11px] text-slate-500">Rotates forward ({types.join(' → ')}), which is easiest on sleep.</p>
-            )}
-          </div>
-        </div>
+        {config.groups.map((g, gi) => (
+          <GroupCard
+            key={g.id}
+            group={g}
+            color={GROUP_COLORS[gi % GROUP_COLORS.length]}
+            role={role}
+            weights={weights}
+            targetWeekly={targetWeekly}
+            weeks={weeks}
+            matchHours={config.matchHours}
+            canRemove={config.groups.length > 1}
+            onChange={(next) => updateGroup(g.id, next)}
+            onRemove={() => removeGroup(g.id)}
+          />
+        ))}
       </div>
 
-      {/* Lines & hours */}
-      <div className="control-group space-y-3">
-        <Label icon={<Users className="w-3.5 h-3.5" />}>4 · Lines & hours</Label>
-        <div className="flex flex-col lg:flex-row lg:items-start gap-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[12px] font-semibold text-slate-600 w-20">Lines</span>
-              <MiniStepper label="lines" value={config.lineCount} onChange={setLineCount} />
-              {config.lineCount !== todayLines.length && (
-                <button onClick={() => setLineCount(todayLines.length)} className="text-[12px] font-semibold text-swa-blue hover:underline">
-                  Same as today ({todayLines.length})
-                </button>
-              )}
-            </div>
-            {config.rotation === 'fixed' && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[12px] font-semibold text-slate-600 w-20">Lines per shift</span>
-                {types.map((t) => (
-                  <MiniStepper key={t} label={t} value={config.mix[t]} onChange={(v) => setMix(t, v)} />
-                ))}
-                <button
-                  onClick={() => set({ mix: proportionalMix(config.lineCount, types, weights) })}
-                  className="text-[12px] font-semibold text-swa-blue hover:underline"
-                >
-                  Match today's mix
-                </button>
-              </div>
-            )}
-          </div>
-
-          <label className="flex items-start gap-3 rounded-xl bg-white border border-slate-200 p-3 cursor-pointer lg:ml-auto lg:max-w-md">
-            <input
-              type="checkbox"
-              checked={config.matchHours}
-              onChange={(e) => set({ matchHours: e.target.checked })}
-              className="mt-0.5 w-4 h-4 accent-[#304CB2] cursor-pointer"
-            />
-            <span>
-              <span className="flex items-center gap-1.5 text-[13px] font-bold text-slate-900">
-                <Scale className="w-4 h-4 text-swa-blue" />
-                Keep today's hours per line (~{Math.round(targetHours)} h)
-              </span>
-              <span className="block text-[12px] text-slate-500 mt-0.5">
-                {shiftsToAdjust === 0
-                  ? 'This pattern already matches today’s hours.'
-                  : shiftsToAdjust > 0
-                  ? `The pattern runs long, so about ${shiftsToAdjust} shift${shiftsToAdjust === 1 ? ' is' : 's are'} dropped per line, on the best-staffed days.`
-                  : `The pattern runs short, so about ${-shiftsToAdjust} shift${shiftsToAdjust === -1 ? ' is' : 's are'} added per line, on the thinnest days.`}
-              </span>
-            </span>
-          </label>
-        </div>
-      </div>
+      {/* Hours */}
+      <label className="flex items-start gap-3 rounded-xl bg-white border border-slate-200 p-3 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={config.matchHours}
+          onChange={(e) => onChange({ ...config, matchHours: e.target.checked })}
+          className="mt-0.5 w-4 h-4 accent-[#304CB2] cursor-pointer"
+        />
+        <span>
+          <span className="flex items-center gap-1.5 text-[13px] font-bold text-slate-900">
+            <Scale className="w-4 h-4 text-swa-blue" />
+            Keep today's hours on every line (~{Math.round(targetHours)} h)
+          </span>
+          <span className="block text-[12px] text-slate-500 mt-0.5">
+            If a rhythm runs a little long or short, a few shifts are dropped on the best-staffed days or added on the thinnest
+            days, so each line lands within one shift of today. Use the suggested work days to keep that to a minimum.
+          </span>
+        </span>
+      </label>
 
       {/* Today vs new */}
       <div>
-        <Label>Today vs. new pattern</Label>
-        <div className="overflow-x-auto">
-          <table className="w-full max-w-2xl text-[12px]">
-            <thead>
-              <tr className="text-[10px] uppercase tracking-wider text-slate-400">
-                <th className="text-left font-bold py-1.5"></th>
-                <th className="text-right font-bold py-1.5 px-2">Today</th>
-                <th className="text-right font-bold py-1.5 px-2">New</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              <Row label="Lines" a={`${todayLines.length}`} b={`${newLines.length}`} />
-              <Row label="Hours per line" a={range(hoursToday)} b={range(hoursNew)} />
-              <Row label="Total staff hours" a={`${Math.round(dutyHours(todayLines)).toLocaleString()}`} b={`${Math.round(dutyHours(newLines)).toLocaleString()}`} />
-              <Row label="Shift length" a="mostly 8 h" b={`${config.shiftHours} h`} />
-              <Row label="Avg days off" a={avg(todayLines.map((l) => l.totalDaysOff)).toFixed(1)} b={avg(newLines.map((l) => l.totalDaysOff)).toFixed(1)} good />
-              <Row label="Full weekends off (range)" a={range(todayLines.map((l) => l.fullWeekendsOff))} b={range(newLines.map((l) => l.fullWeekendsOff))} />
-              {(['AM', 'PM', 'MID'] as WorkShift[]).map((t) => (
-                <Row key={t} label={`${t} staff per day (min–max)`} a={covRange(todayCoverage, t)} b={covRange(newCoverage, t)} />
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <div className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">Today vs. new pattern</div>
+        <table className="w-full max-w-2xl text-[12px]">
+          <thead>
+            <tr className="text-[10px] uppercase tracking-wider text-slate-400">
+              <th className="text-left font-bold py-1.5"></th>
+              <th className="text-right font-bold py-1.5 px-2">Today</th>
+              <th className="text-right font-bold py-1.5 px-2">New</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            <Row label="Lines" a={`${todayLines.length}`} b={`${newLines.length}`} />
+            <Row label="Hours per line" a={range(hoursToday)} b={range(hoursNew)} />
+            <Row label="Total staff hours" a={Math.round(dutyHours(todayLines)).toLocaleString()} b={Math.round(dutyHours(newLines)).toLocaleString()} />
+            <Row label="Avg days off" a={avg(todayLines.map((l) => l.totalDaysOff)).toFixed(1)} b={avg(newLines.map((l) => l.totalDaysOff)).toFixed(1)} good />
+            <Row label="Full weekends off (range)" a={range(todayLines.map((l) => l.fullWeekendsOff))} b={range(newLines.map((l) => l.fullWeekendsOff))} />
+            {SHIFT_TYPES.map((t) => (
+              <Row key={t} label={`${t} staff per day (min–max)`} a={covRange(todayCoverage, t)} b={covRange(newCoverage, t)} />
+            ))}
+          </tbody>
+        </table>
         <p className="mt-2 text-[11px] text-slate-400">
-          Longer shifts overlap more, so the staff count per shift type is a guide; check the hour-by-hour needs of the operation.
+          Longer shifts overlap more, so staff per shift type is a guide. Total staff hours is the fairer comparison.
         </p>
       </div>
     </div>
   );
 };
 
-const Label: React.FC<{ icon?: React.ReactNode; children: React.ReactNode }> = ({ icon, children }) => (
-  <div className="flex items-center gap-1.5 mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
-    {icon}
+/** Change a group's line count, keeping its shift-type split. */
+function resizeGroup(g: PatternGroup, lineCount: number, weights: Record<WorkShift, number>): PatternGroup {
+  const types = enabledTypes(g);
+  const mixTotal = types.reduce((a, t) => a + g.mix[t], 0);
+  return { ...g, lineCount, mix: proportionalMix(lineCount, types, mixTotal ? g.mix : weights) };
+}
+
+const GroupCard: React.FC<{
+  group: PatternGroup;
+  color: string;
+  role: string;
+  weights: Record<WorkShift, number>;
+  targetWeekly: number;
+  weeks: number;
+  matchHours: boolean;
+  canRemove: boolean;
+  onChange: (g: PatternGroup) => void;
+  onRemove: () => void;
+}> = ({ group: g, color, role, weights, targetWeekly, weeks, matchHours, canRemove, onChange, onRemove }) => {
+  const types = enabledTypes(g);
+  const simple = g.blocks.length === 1;
+  const on = g.blocks[0].on;
+  const off = g.blocks[0].off;
+  const wk = weeklyHours(g);
+  const suggested = suggestedWorkDays(g.shiftHours, off, targetWeekly);
+  const adjust = Math.round((wk * weeks - targetWeekly * weeks) / g.shiftHours);
+  const rotates = daysOffRotate(g);
+
+  const setHours = (h: number) => {
+    const shifts = defaultShiftDefs(h, role);
+    const next: PatternGroup = {
+      ...g,
+      shiftHours: h,
+      shifts,
+      blocks: simple ? [{ on: suggestedWorkDays(h, off, targetWeekly), off }] : g.blocks
+    };
+    onChange({ ...next, mix: proportionalMix(g.lineCount, enabledTypes(next), weights) });
+  };
+  const setOff = (n: number) => onChange({ ...g, blocks: [{ on: suggestedWorkDays(g.shiftHours, n, targetWeekly), off: n }] });
+  const setOn = (n: number) => onChange({ ...g, blocks: [{ on: Math.max(1, Math.min(10, n)), off }] });
+  const setCount = (n: number) => onChange(resizeGroup(g, Math.max(1, Math.min(200, n)), weights));
+  const setMix = (t: WorkShift, v: number) => {
+    const mix = { ...g.mix, [t]: Math.max(0, v) };
+    onChange({ ...g, mix, lineCount: Math.max(1, types.reduce((a, x) => a + mix[x], 0)) });
+  };
+  const toggleType = (t: WorkShift) => {
+    const enabled = !g.shifts[t].enabled;
+    if (!enabled && types.length === 1) return;
+    const next = { ...g, shifts: { ...g.shifts, [t]: { ...g.shifts[t], enabled } } };
+    onChange({ ...next, mix: proportionalMix(g.lineCount, enabledTypes(next), weights), rotation: enabledTypes(next).length < 2 ? 'fixed' : g.rotation });
+  };
+
+  // One cycle preview
+  const preview: boolean[] = [];
+  g.blocks.forEach((b) => {
+    for (let i = 0; i < b.on; i++) preview.push(true);
+    for (let i = 0; i < b.off; i++) preview.push(false);
+  });
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+      {/* Header */}
+      <div className="flex flex-wrap items-center gap-3 px-4 py-3 bg-slate-50/80 border-b border-slate-100">
+        <span className={`w-8 h-8 rounded-lg ${color} text-white font-extrabold flex items-center justify-center`}>{g.id}</span>
+        <div className="flex-1 min-w-[180px]">
+          <div className="text-[14px] font-extrabold text-slate-900">
+            {g.shiftHours}-hour lines · {simple ? `${on} on / ${off} off` : g.blocks.map((b) => `${b.on}-${b.off}`).join(', ')}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            {wk.toFixed(1)} h/week on average ·{' '}
+            {g.rotation === 'fixed' ? 'same shift type' : `rotates ${types.join(' → ')}`}
+          </div>
+        </div>
+        <Stepper label="lines" value={g.lineCount} onChange={setCount} />
+        {canRemove && (
+          <button onClick={onRemove} className="p-1.5 rounded-lg text-slate-400 hover:text-swa-red hover:bg-white" aria-label={`Remove group ${g.id}`}>
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      <div className="p-4 grid grid-cols-1 xl:grid-cols-2 gap-4">
+        {/* Rhythm */}
+        <div className="space-y-3">
+          <FieldRow label="Shift length">
+            <Segment
+              options={[8, 10, 12].map((h) => ({ value: h, label: `${h} h` }))}
+              value={g.shiftHours}
+              onChange={setHours}
+            />
+          </FieldRow>
+
+          {simple ? (
+            <>
+              <FieldRow label="Days off in a row">
+                <Segment options={[3, 4, 5, 6, 7].map((n) => ({ value: n, label: `${n}` }))} value={off} onChange={setOff} />
+              </FieldRow>
+              <FieldRow label="Work days in a row">
+                <Stepper label="days" value={on} onChange={setOn} />
+                {on !== suggested && (
+                  <button onClick={() => setOn(suggested)} className="text-[12px] font-semibold text-swa-blue hover:underline">
+                    Use {suggested} (closest to today's hours)
+                  </button>
+                )}
+                {on === suggested && <span className="text-[11px] font-semibold text-emerald-700">Closest to today's hours</span>}
+              </FieldRow>
+            </>
+          ) : (
+            <FieldRow label="Rhythm">
+              <span className="text-[12px] text-slate-600">{g.blocks.map((b) => `${b.on} on, ${b.off} off`).join(' → ')}</span>
+              <button
+                onClick={() => onChange({ ...g, blocks: [{ on: suggestedWorkDays(g.shiftHours, 4, targetWeekly), off: 4 }] })}
+                className="text-[12px] font-semibold text-swa-blue hover:underline"
+              >
+                Back to simple
+              </button>
+            </FieldRow>
+          )}
+
+          <div>
+            <div className="flex flex-wrap gap-0.5">
+              {preview.map((w, i) => (
+                <span
+                  key={i}
+                  className={`w-5 h-5 rounded text-[9px] font-bold flex items-center justify-center ${w ? 'bg-swa-blue text-white' : 'bg-emerald-50 text-emerald-700 border border-emerald-100'}`}
+                  title={`Day ${i + 1}: ${w ? `work ${g.shiftHours} h` : 'off'}`}
+                >
+                  {w ? g.shiftHours : '·'}
+                </span>
+              ))}
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+              <span className="text-slate-500">Repeats every {cycleLength(g.blocks)} days</span>
+              {rotates ? (
+                <span className="flex items-center gap-1 font-semibold text-emerald-700">
+                  <RotateCw className="w-3 h-3" />
+                  Days off rotate through the week
+                </span>
+              ) : (
+                <span className="flex items-center gap-1 font-semibold text-amber-700">
+                  <CalendarCheck2 className="w-3 h-3" />
+                  Days off land on the same weekdays
+                </span>
+              )}
+              {matchHours && adjust !== 0 && (
+                <span className="text-slate-500">
+                  ~{Math.abs(adjust)} shift{Math.abs(adjust) === 1 ? '' : 's'} {adjust > 0 ? 'dropped' : 'added'} per line to match hours
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Shift types */}
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            {SHIFT_TYPES.map((t) => {
+              const def = g.shifts[t];
+              return (
+                <div key={t} className={`flex flex-wrap items-center gap-2 rounded-xl border px-2.5 py-1.5 ${def.enabled ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100 opacity-70'}`}>
+                  <input type="checkbox" checked={def.enabled} onChange={() => toggleType(t)} className="w-4 h-4 accent-[#304CB2] cursor-pointer" aria-label={`Use ${TYPE_META[t].label}`} />
+                  {TYPE_META[t].icon}
+                  <span className={`text-[12px] font-bold w-24 ${TYPE_META[t].tint}`}>{TYPE_META[t].label}</span>
+                  <input
+                    type="time"
+                    value={def.start}
+                    disabled={!def.enabled}
+                    onChange={(e) => onChange({ ...g, shifts: { ...g.shifts, [t]: { ...def, start: e.target.value || def.start } } })}
+                    className="rounded-md border border-slate-200 px-1.5 py-0.5 text-[12px] font-tabular disabled:bg-transparent"
+                    aria-label={`${TYPE_META[t].label} start time`}
+                  />
+                  <span className="text-[12px] text-slate-500 font-tabular">→ {endTime(def.start, g.shiftHours)}</span>
+                  {g.rotation === 'fixed' && def.enabled && (
+                    <span className="ml-auto">
+                      <Stepper label="lines" value={g.mix[t]} onChange={(v) => setMix(t, v)} small />
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+            {ROTATIONS.map((r) => (
+              <button
+                key={r.id}
+                onClick={() => onChange({ ...g, rotation: r.id })}
+                aria-pressed={g.rotation === r.id}
+                disabled={r.id !== 'fixed' && types.length < 2}
+                title={r.hint}
+                className={`text-left rounded-xl border px-2.5 py-1.5 transition-colors disabled:opacity-40 ${
+                  g.rotation === r.id ? 'bg-swa-blue-light border-swa-blue/50 text-swa-blue-dark' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <div className="text-[12px] font-bold">{r.label}</div>
+                <div className="text-[10px] text-slate-500 leading-tight">{r.hint}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Advanced */}
+      <details className="border-t border-slate-100">
+        <summary className="flex items-center justify-between px-4 py-2 cursor-pointer select-none text-[12px] font-semibold text-slate-500 hover:text-slate-800">
+          More rhythms (Pitman 2-2-3, 4 × 10s…)
+          <ChevronDown className="chev w-4 h-4 transition-transform" />
+        </summary>
+        <div className="px-4 pb-3 flex flex-wrap gap-1.5">
+          {PATTERN_PRESETS.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => {
+                const next: PatternGroup = {
+                  ...g,
+                  shiftHours: p.shiftHours,
+                  blocks: p.blocks.map((b) => ({ ...b })),
+                  shifts: p.shiftHours === g.shiftHours ? g.shifts : defaultShiftDefs(p.shiftHours, role)
+                };
+                onChange({ ...next, mix: proportionalMix(g.lineCount, enabledTypes(next), weights) });
+              }}
+              className="rounded-full border border-slate-200 bg-white px-3 py-1 text-[12px] font-semibold text-slate-700 hover:border-swa-blue/50"
+            >
+              {p.name} <span className="text-slate-400 font-normal">{weeklyHours(p).toFixed(0)} h/wk</span>
+            </button>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+};
+
+const FieldRow: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <div className="flex flex-wrap items-center gap-2">
+    <span className="text-[12px] font-semibold text-slate-600 w-32">{label}</span>
     {children}
   </div>
 );
 
-const MiniStepper: React.FC<{ label: string; value: number; onChange: (v: number) => void }> = ({ label, value, onChange }) => (
-  <span className="inline-flex items-center gap-0.5 rounded-xl border border-slate-200 bg-white pl-1 pr-2 py-0.5">
+function Segment<T extends number>({ options, value, onChange }: { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void }) {
+  return (
+    <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          onClick={() => onChange(o.value)}
+          aria-pressed={value === o.value}
+          className={`min-w-9 rounded-lg px-2.5 py-1 text-[12px] font-bold ${value === o.value ? 'bg-white text-swa-blue-dark shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const Stepper: React.FC<{ label: string; value: number; onChange: (v: number) => void; small?: boolean }> = ({ label, value, onChange, small }) => (
+  <span className={`inline-flex items-center gap-0.5 rounded-xl border border-slate-200 bg-white pl-1 pr-2 ${small ? 'py-0' : 'py-0.5'}`}>
     <button onClick={() => onChange(value - 1)} className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100" aria-label={`Fewer ${label}`}>
       <Minus className="w-3.5 h-3.5" />
     </button>
@@ -418,13 +464,12 @@ const MiniStepper: React.FC<{ label: string; value: number; onChange: (v: number
 );
 
 const Row: React.FC<{ label: string; a: string; b: string; good?: boolean }> = ({ label, a, b, good }) => {
-  const changed = a !== b;
   const better = good && parseFloat(b) > parseFloat(a);
   return (
     <tr>
       <td className="py-1.5 text-slate-600 font-medium">{label}</td>
       <td className="py-1.5 px-2 text-right font-tabular text-slate-500">{a}</td>
-      <td className={`py-1.5 px-2 text-right font-tabular font-bold ${better ? 'text-emerald-700' : changed ? 'text-swa-blue-dark' : 'text-slate-700'}`}>{b}</td>
+      <td className={`py-1.5 px-2 text-right font-tabular font-bold ${better ? 'text-emerald-700' : a !== b ? 'text-swa-blue-dark' : 'text-slate-700'}`}>{b}</td>
     </tr>
   );
 };

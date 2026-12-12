@@ -9,7 +9,7 @@
 
 import { DateColumnInfo, DifferentialRates, ScheduleLine, ShiftDetail, ShiftType } from '../types/schedule';
 import { calculateLineMetrics, parseShift } from './shiftParser';
-import type { PatternConfig } from './patterns';
+import { normalizePattern, type PatternConfig } from './patterns';
 
 export type WorkShift = Exclude<ShiftType, 'OFF'>;
 export const WORK_SHIFTS: WorkShift[] = ['AM', 'PM', 'MID'];
@@ -49,8 +49,8 @@ export function loadProposal(fileName: string, sheet: string): ProposedState {
       surges: parsed.surges ?? {},
       edits: parsed.edits ?? {},
       blankLines: Number(parsed.blankLines) || 0,
-      pattern: parsed.pattern && Array.isArray(parsed.pattern.blocks) ? parsed.pattern : undefined,
-      usePattern: !!parsed.usePattern && !!parsed.pattern
+      pattern: normalizePattern(parsed.pattern),
+      usePattern: !!parsed.usePattern && !!normalizePattern(parsed.pattern)
     };
   } catch {
     return EMPTY_PROPOSAL;
@@ -183,7 +183,7 @@ export function buildProposedLines(
   dateColumns: DateColumnInfo[],
   rates: DifferentialRates,
   /** How a cell is filled when a shift is added or edited (pattern lines use their own times). */
-  cellFactory: (type: ShiftType, role: string) => ShiftDetail = makeShift
+  cellFactory: (type: ShiftType, role: string, lineId: string) => ShiftDetail = makeShift
 ): ProposedLine[] {
   const role = baseLines[0]?.role || 'Scheduler';
   const workGroup = baseLines[0]?.workGroup;
@@ -195,7 +195,7 @@ export function buildProposedLines(
     const edits = state.edits[line.id] || {};
     const shiftsByDate = { ...line.shiftsByDate };
     Object.entries(edits).forEach(([d, t]) => {
-      shiftsByDate[d] = cellFactory(t, line.role);
+      shiftsByDate[d] = cellFactory(t, line.role, line.id);
     });
     return {
       ...line,
@@ -212,7 +212,7 @@ export function buildProposedLines(
   surgeLineTemplates(state.surges).forEach((t) => {
     const shiftsByDate: Record<string, ShiftDetail> = {};
     dateColumns.forEach((c) => {
-      shiftsByDate[c.dateKey] = cellFactory(t.shifts[c.dateKey] || 'OFF', role);
+      shiftsByDate[c.dateKey] = cellFactory(t.shifts[c.dateKey] || 'OFF', role, t.id);
     });
     out.push(
       finish({ id: t.id, lineIndex: idx++, lineNumber: t.label, role, workGroup, slots: 1, shiftsByDate }, 'surge')
@@ -221,7 +221,7 @@ export function buildProposedLines(
 
   for (let i = 1; i <= state.blankLines; i++) {
     const shiftsByDate: Record<string, ShiftDetail> = {};
-    dateColumns.forEach((c) => (shiftsByDate[c.dateKey] = cellFactory('OFF', role)));
+    dateColumns.forEach((c) => (shiftsByDate[c.dateKey] = cellFactory('OFF', role, `proposed-blank-${i}`)));
     out.push(
       finish(
         { id: `proposed-blank-${i}`, lineIndex: idx++, lineNumber: `New line ${i}`, role, workGroup, slots: 1, shiftsByDate },
